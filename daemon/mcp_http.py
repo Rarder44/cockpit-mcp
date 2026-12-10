@@ -76,6 +76,26 @@ class Handler(BaseHTTPRequestHandler):
         # session termination: we keep no sessions, so just acknowledge
         self._send(200, b"", ctype="text/plain")
 
+    def _identity(self):
+        """Who is calling, and what they are allowed to do.
+
+        Returns (tier, mode, connection_name) or None when a token is required but missing/unknown.
+        The token is never logged and never stored: only its hash is.
+        """
+        cfg = self.server.ctx["cfg"]
+        raw = self.headers.get("Authorization") or ""
+        token = raw[7:].strip() if raw.lower().startswith("bearer ") else ""
+        if not token:
+            token = self.headers.get("X-MCP-Token") or ""
+
+        if not cfg.get("require_token"):
+            return cfg["default_tier"], cfg["default_mode"], "default"
+
+        conn = db.lookup_token(self.server.ctx["con"], token)
+        if conn is None:
+            return None
+        return conn["tier"], conn["mode"], conn["name"]
+
     def do_POST(self):
         if self.path.rstrip("/") not in ("/mcp", ""):
             self._send(404, {"error": "not found"})
@@ -137,15 +157,19 @@ class Handler(BaseHTTPRequestHandler):
         cwd = args.get("cwd")
         ctx = self.server.ctx
 
-        row_id = db.record(ctx["con"], argv, cwd, ctx["cfg"]["default_tier"],
-                           ctx["cfg"]["default_mode"])
+        # Identify first: an unauthorised call must not be recorded as if it were authorised, and
+        # the row has to carry the caller's real tier and mode, not the default.
+        ident = self._identity()
+        if ident is None:
+            print(f"[mcp] refused a call from {self.client_address[0]}: no valid token")
+            self._rpc_error(-32001, "unauthorised: no valid token", msg_id, http=401)
+            return
+        tier, mode, conn_name = ident
+
+        row_id = db.record(ctx["con"], argv, cwd, tier, mode, connection=conn_name)
         if row_id < 0:
             self._rpc_error(-32603, "cannot record the call in the history", msg_id)
             return
-
-        tier = ctx["cfg"]["default_tier"]
-        mode = ctx["cfg"]["default_mode"]
-        db.set_approval(ctx["con"], row_id, "pending")
 
         # In approval mode nothing runs until the page answers. A rejection is a tool RESULT, not a
         # protocol error, so the model sees the operator's reason instead of a broken call.

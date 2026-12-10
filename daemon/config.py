@@ -66,6 +66,13 @@ def load(path=None):
         cfg["user_uid"] = None
         cfg["user_home"] = None
 
+    # auth is new in phase 5; an older config.ini keeps working with the safe default
+    if cp.has_section("auth"):
+        cfg["require_token"] = get("auth", "require_token",
+                                   lambda v: v.lower() in ("true", "1", "yes"))
+    else:
+        cfg["require_token"] = False
+
     for k, v in cfg.items():
         if v is None:
             return None

@@ -119,7 +119,33 @@ clearSent();
 setTimeout(function () {
     check("no background traffic", sent.length === 0, sent);
 
-    console.log("=== a dead daemon is reported, not a blank page");
+    console.log("=== registered clients, and a token shown exactly once");
+// get() caches elements, so the form needs stubbing before main() ran; emulate the form submit
+sent.length = 0;
+nodes["conn-name"] = { value: "laptop" };
+nodes["conn-tier"] = { value: "admin" };
+nodes["conn-mode"] = { value: "auto" };
+var form = get("conn-form");
+form.listeners.submit = form.listeners.submit || [];
+form.listeners.submit.forEach(function (f) { f({ preventDefault: function () {} }); });
+check("registering sends the form values", sent.some(function (m) {
+    return m.cmd === "add_connection" && m.name === "laptop" && m.tier === "admin"
+        && m.mode === "auto"; }), sent);
+
+fire("message", JSON.stringify({ ok: true, name: "laptop", tier: "admin", mode: "auto",
+                                 token: "abc123", note: "shown once" }));
+check("the token is displayed", get("conn-token").innerHTML.indexOf("abc123") >= 0,
+      get("conn-token").innerHTML);
+check("it says it cannot be shown again",
+      /shown once/.test(get("conn-token").innerHTML), get("conn-token").innerHTML);
+
+fire("message", JSON.stringify({ ok: true, connections: [
+    { id: 1, name: "laptop", tier: "admin", mode: "auto", enabled: 1 },
+    { id: 2, name: "auditor", tier: "read_only", mode: "approval", enabled: 1 }] }));
+check("both clients are listed", get("conn-list").innerHTML.indexOf("auditor") >= 0);
+check("no token is rendered in the list", get("conn-list").innerHTML.indexOf("abc123") < 0);
+
+console.log("=== a dead daemon is reported, not a blank page");
     fire("close", { problem: "not-found" });
     check("the banner explains it", /is cockpit-mcp installed/.test(get("banner").textContent),
           get("banner").textContent);

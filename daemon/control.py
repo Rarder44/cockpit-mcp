@@ -11,6 +11,9 @@ uses for podman.socket) and speaks one JSON object per line: a request in, a res
     {"cmd": "approve", "id": 12}            run it
     {"cmd": "reject", "id": 12, "reason": "why"}   refuse it, with an optional reason
     {"cmd": "watch"}                       then receive one JSON line per event, unprompted
+    {"cmd": "connections"}                 registered MCP clients (never their tokens)
+    {"cmd": "add_connection", "name": "...", "tier": "...", "mode": "..."}
+    {"cmd": "revoke_connection", "id": 3}
 
 `watch` exists so the page does not poll: the daemon pushes "pending" and "resolved" events as they
 happen. cockpit issue #12580 warns that a chatty stream channel can get stuck, so events carry ids
@@ -22,7 +25,12 @@ import socket
 import sys
 import threading
 
+import secrets
+
 from . import approval, db
+
+db_TIERS = ("read_only", "user", "admin")
+db_MODES = ("auto", "approval")
 
 # Page connections subscribed to events. One lock, a set of sockets; that is all the scale needs.
 _WATCH_LOCK = threading.Lock()
@@ -73,6 +81,29 @@ def handle_line(line, ctx, conn=None):
             waited = approval.QUEUE.resolve(row_id, decision, reason)
             broadcast({"event": "resolved", "id": row_id, "decision": decision, "reason": reason})
             return json.dumps({"ok": True, "id": row_id, "decision": decision, "was_waiting": waited})
+
+        if cmd == "connections":
+            return json.dumps({"ok": True, "connections": db.connections(ctx["con"])})
+
+        if cmd == "add_connection":
+            name = (req.get("name") or "").strip()
+            tier = req.get("tier") or ctx["cfg"]["default_tier"]
+            mode = req.get("mode") or ctx["cfg"]["default_mode"]
+            if not name:
+                return json.dumps({"ok": False, "error": "a name is required"})
+            if tier not in db_TIERS or mode not in db_MODES:
+                return json.dumps({"ok": False, "error": f"tier must be {db_TIERS}, mode {db_MODES}"})
+            # generate the token here, on the host: it never travels over the socket and is never
+            # stored, only shown once so the operator can paste it into their MCP client.
+            token = secrets.token_urlsafe(24)
+            if db.add_connection(ctx["con"], name, token, tier, mode) is None:
+                return json.dumps({"ok": False, "error": "cannot register that name (already taken?)"})
+            return json.dumps({"ok": True, "name": name, "tier": tier, "mode": mode,
+                               "token": token, "note": "shown once, never stored"})
+
+        if cmd == "revoke_connection":
+            ok = db.revoke_connection(ctx["con"], int(req.get("id", 0)))
+            return json.dumps({"ok": ok})
 
         if cmd == "watch":
             if conn is None:

@@ -27,6 +27,27 @@
         </div>
     </header>
 
+    <!-- Which MCP clients may connect, and what each one is allowed to do. -->
+    <section class="connections">
+        <h2>Registered clients</h2>
+        <div id="conn-list"></div>
+        <form id="conn-form" class="conn-form">
+            <input type="text" id="conn-name" placeholder="name" required>
+            <select id="conn-tier">
+                <option value="read_only">read_only</option>
+                <option value="user">user</option>
+                <option value="admin">admin</option>
+            </select>
+            <select id="conn-mode">
+                <option value="approval">approval</option>
+                <option value="auto">auto</option>
+            </select>
+            <button type="submit" class="pf-button pf-button--primary">Register</button>
+        </form>
+        <!-- A new token appears here exactly once. It is never stored, so it cannot be shown again. -->
+        <p id="conn-token" class="conn-token" hidden></p>
+    </section>
+
     <!-- Approvals live above the history: they are the things that need a human right now. -->
     <section id="approvals" class="approvals" hidden>
         <h2>Waiting for your decision</h2>

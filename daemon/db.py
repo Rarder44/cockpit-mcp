@@ -37,6 +37,18 @@ CREATE TABLE IF NOT EXISTS calls (
     truncated   INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS calls_created ON calls (created_at DESC);
+
+-- Which MCP clients may connect, and what they are allowed to do. The token itself is never
+-- stored: only its sha256. It is shown once, when it is created.
+CREATE TABLE IF NOT EXISTS connections (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    name        TEXT    NOT NULL UNIQUE,
+    token_hash  TEXT    NOT NULL,
+    tier        TEXT    NOT NULL,
+    mode        TEXT    NOT NULL,
+    enabled     INTEGER NOT NULL DEFAULT 1,
+    created_at  REAL    NOT NULL
+);
 """
 
 _INSERT_CALL = (
@@ -147,3 +159,67 @@ def search(con, pattern, limit=50):
     except Exception as e:
         print(f"[db] cannot search calls: {e}", file=sys.stderr)
         return []
+
+
+def add_connection(con, name, token, tier, mode):
+    """Register a client. Returns (id, token) or None. The token is stored only as a hash."""
+    import hashlib
+    try:
+        h = hashlib.sha256(token.encode()).hexdigest()
+        with _LOCK:
+            cur = con.execute(
+                "INSERT INTO connections (name, token_hash, tier, mode, enabled, created_at) "
+                "VALUES (?, ?, ?, ?, 1, ?)",
+                (name, h, tier, mode, time.time()))
+            con.commit()
+            return cur.lastrowid
+    except Exception as e:
+        print(f"[db] cannot add connection {name}: {e}", file=sys.stderr)
+        return None
+
+
+def lookup_token(con, token):
+    """The enabled connection whose token this is, or None."""
+    if not token:
+        return None
+    import hashlib
+    h = hashlib.sha256(token.encode()).hexdigest()
+    try:
+        with _LOCK:
+            r = con.execute("SELECT * FROM connections WHERE token_hash=? AND enabled=1", (h,)).fetchone()
+        return dict(r) if r else None
+    except Exception as e:
+        print(f"[db] cannot look up token: {e}", file=sys.stderr)
+        return None
+
+
+def connections(con):
+    """Every registration, without any secret. Returns [] on failure."""
+    try:
+        with _LOCK:
+            rows = con.execute("SELECT id, name, tier, mode, enabled, created_at "
+                               "FROM connections ORDER BY id").fetchall()
+        return [dict(r) for r in rows]
+    except Exception as e:
+        print(f"[db] cannot list connections: {e}", file=sys.stderr)
+        return []
+
+
+def revoke_connection(con, conn_id):
+    """Disable a registration. Returns True on success."""
+    try:
+        with _LOCK:
+            con.execute("UPDATE connections SET enabled=0 WHERE id=?", (conn_id,))
+            con.commit()
+        return True
+    except Exception as e:
+        print(f"[db] cannot revoke connection {conn_id}: {e}", file=sys.stderr)
+        return False
+
+
+def connection_count(con):
+    try:
+        with _LOCK:
+            return con.execute("SELECT COUNT(*) FROM connections").fetchone()[0]
+    except Exception:
+        return 0

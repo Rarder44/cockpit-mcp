@@ -19,6 +19,7 @@ var pending = {};        // id -> call, the ones waiting for a human
 var reasonFor = {};      // id -> the text typed in the reason box
 var openId = null;       // which call's output is shown
 var filter = "";
+var conns = [];          // registered MCP clients (never their tokens)
 
 function $(id) { return document.getElementById(id); }
 
@@ -53,7 +54,40 @@ function send(obj) {
     chan.send(JSON.stringify(obj) + "\n");
 }
 
-function load() { send({ cmd: "recent", limit: 100 }); }
+function load() {
+    send({ cmd: "recent", limit: 100 });
+    send({ cmd: "connections" });
+}
+
+function renderConns() {
+    if (conns.length === 0) {
+        $("conn-list").innerHTML = '<p class="empty">No clients registered. Until one is, anyone '
+            + "who can reach the port gets the default tier.</p>";
+        return;
+    }
+    var html = "";
+    conns.forEach(function (c) {
+        html += '<div class="connrow">'
+             +  '<span class="connrow-name">' + esc(c.name) + "</span>"
+             +  '<span class="row-tier">' + esc(c.tier) + "</span>"
+             +  '<span class="row-dec ' + (c.mode === "auto" ? "auto" : "approved") + '">'
+             +    esc(c.mode) + "</span>"
+             +  '<button class="pf-button pf-button--danger" data-act="revoke" data-id="'
+             +    esc(c.id) + '">Revoke</button>'
+             +  "</div>";
+    });
+    $("conn-list").innerHTML = html;
+}
+
+// A token is generated on the host, shown once here, and never stored - so there is no way to
+// display it again. Say that plainly instead of implying it can be recovered.
+function showToken(msg) {
+    var el = $("conn-token");
+    el.hidden = false;
+    el.innerHTML = 'Token for <b>' + esc(msg.name) + "</b> (" + esc(msg.tier) + ", " + esc(msg.mode)
+        + "): <code>" + esc(msg.token) + "</code>"
+        + ' &mdash; copy it now, it is shown once and is never stored.';
+}
 
 // ===== Messages =====
 
@@ -69,6 +103,8 @@ function onLine(text) {
         if (msg.event === "pending") { pending[msg.id] = msg; render(); }
         else if (msg.event === "resolved") { delete pending[msg.id]; render(); load(); }
         else if (msg.calls) { calls = msg.calls; render(); }
+        else if (msg.connections) { conns = msg.connections; renderConns(); }
+        else if (msg.token) showToken(msg);
         else if (msg.call) showDetail(msg.call);
         else if (msg.tier !== undefined || msg.mode !== undefined) showBanner(msg);
     }
@@ -152,6 +188,19 @@ function attachEvents() {
         var row = e.target.closest(".row");
         if (!row) return;
         send({ cmd: "get", id: Number(row.getAttribute("data-id")) });
+    });
+
+    $("conn-form").addEventListener("submit", function (e) {
+        e.preventDefault();
+        send({ cmd: "add_connection", name: $("conn-name").value,
+               tier: $("conn-tier").value, mode: $("conn-mode").value });
+        $("conn-name").value = "";
+    });
+
+    $("conn-list").addEventListener("click", function (e) {
+        var btn = e.target.closest("button[data-act]");
+        if (!btn || btn.getAttribute("data-act") !== "revoke") return;
+        send({ cmd: "revoke_connection", id: Number(btn.getAttribute("data-id")) });
     });
 
     $("approval-list").addEventListener("input", function (e) {
