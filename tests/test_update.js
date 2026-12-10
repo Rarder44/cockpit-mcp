@@ -80,9 +80,12 @@ async function main() {
     await new Promise(function (r) { setTimeout(r, 10); });   // let main() settle
 
     console.log("=== at startup it checks the GitHub releases of UPDATE_REPO");
-    check("one spawn was made", spawns.length === 1, spawns);
+    // The page also tails the daemon log at startup (issue 20); this test is about the update
+    // spawns, so only those are counted.
+    const curlSpawns = spawns.filter(function (a) { return a[0] === "curl"; });
+    check("one curl spawn was made", curlSpawns.length === 1, spawns);
     check("with curl against the releases API",
-          spawns[0][0] === "curl" && spawns[0][2] === API, spawns[0]);
+          curlSpawns[0][2] === API, curlSpawns[0]);
 
     console.log("=== a newer release raises the banner");
     check("the banner is shown", get("update-banner").hidden === false);

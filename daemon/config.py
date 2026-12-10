@@ -45,6 +45,9 @@ def load(path=None):
     cfg["http_port"] = get("daemon", "http_port", int)
     cfg["socket_path"] = get("daemon", "socket_path", str)
     cfg["db_path"] = get("daemon", "db_path", str)
+    # log_path is new (issue 20), so an older config.ini keeps working: default, not assert.
+    cfg["log_path"] = get("daemon", "log_path", str) if cp.has_option("daemon", "log_path") \
+        else "/var/log/cockpit-mcp.log"
     cfg["command_timeout_sec"] = get("limits", "command_timeout_sec", int)
     cfg["max_output_bytes"] = get("limits", "max_output_bytes", int)
     cfg["approval_timeout_sec"] = get("limits", "approval_timeout_sec", int)

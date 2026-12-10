@@ -34,7 +34,8 @@ Plain scripts, one feature each, fail fast, no framework. See `05-RUN-AND-TEST.m
 |---|---|
 | `test_history.py` | a command that ran is in the history, with its outcome and truncation |
 | `test_mcp_tools.py` | an MCP client can handshake, list the tool, run a command, and get failures as results |
-| `test_control_socket.py` | the page can read the history over the unix socket, and a second daemon cannot steal the socket |
+| `test_control_socket.py` | the page can read the history over the unix socket, a second daemon cannot steal the socket, and the socket is connectable by non-root (issue 19) |
+| `test_daemon_log.py` | the daemon tees its output to `[daemon] log_path` (0644) so the page can show it; an old config.ini without the key still loads (issue 20) |
 | `test_sandbox.py` | the tiers contain the command — **needs root** to mean anything |
 | `test_approval.py` | park, approve, reject with a reason, timeout |
 | `test_identity.py` | the token decides the tier; two clients, same command, different results |

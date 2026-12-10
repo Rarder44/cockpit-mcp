@@ -9,22 +9,69 @@ import sys
 from . import config, control, db, mcp_http
 
 
+# ===== Log file (issue 20) =====
+
+class _Tee:
+    """print() to the original stream AND the log file. The terminal keeps working, the page
+    reads the file. A write to the file that fails is swallowed: the log is a convenience."""
+
+    def __init__(self, stream, f):
+        self.stream = stream
+        self.f = f
+
+    def write(self, s):
+        self.stream.write(s)
+        try:
+            self.f.write(s)
+            self.f.flush()
+        except Exception:
+            pass
+
+    def flush(self):
+        self.stream.flush()
+
+
+def open_log(path):
+    """Open the log file for appending and return it, or None if it cannot be written (a warning,
+    not a failure: the daemon must run even when the log directory does not)."""
+    try:
+        d = os.path.dirname(path)
+        if d and not os.path.isdir(d):
+            os.makedirs(d, exist_ok=True)
+        f = open(path, "a")
+        # The Cockpit page reads it as the logged-in user; the log holds command history that the
+        # page already shows, so world-readable is not a new exposure.
+        os.chmod(path, 0o644)
+        return f
+    except OSError as e:
+        print(f"[main] cannot open log file {path}: {e} - continuing without the log",
+              file=sys.stderr)
+        return None
+
+
 def main():
     path = sys.argv[1] if len(sys.argv) > 1 else None
-    print("[main] stage 1/4 config")
+    print("[main] stage 1/5 config")
     cfg = config.load(path)
     if cfg is None:
         print("[main] SUMMARY: failed (bad config)", file=sys.stderr)
         return 1
 
-    print("[main] stage 2/4 history database")
+    print("[main] stage 2/5 log file")
+    logf = open_log(cfg["log_path"])
+    if logf is not None:
+        sys.stdout = _Tee(sys.stdout, logf)
+        sys.stderr = _Tee(sys.stderr, logf)
+        print(f"[main]   {cfg['log_path']}")
+
+    print("[main] stage 3/5 history database")
     con = db.connect(cfg["db_path"])
     if con is None:
         print(f"[main] SUMMARY: failed (cannot open {cfg['db_path']})", file=sys.stderr)
         return 1
     print(f"[main]   {cfg['db_path']}")
 
-    print("[main] stage 3/4 control socket")
+    print("[main] stage 4/5 control socket")
     ctl = None
     try:
         ctl = control.serve({"cfg": cfg, "con": con}, cfg["socket_path"])
@@ -33,7 +80,7 @@ def main():
         print("[main] SUMMARY: failed (cannot bind control socket)", file=sys.stderr)
         return 1
 
-    print("[main] stage 4/4 mcp endpoint")
+    print("[main] stage 5/5 mcp endpoint")
     try:
         httpd = mcp_http.serve(cfg, con)
     except OSError as e:
@@ -67,6 +114,8 @@ def main():
             except OSError:
                 pass  # already gone
         con.close()
+    if logf is not None:
+        logf.close()
     print("[main] SUMMARY: stopped")
     return 0
 

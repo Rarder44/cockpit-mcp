@@ -36,6 +36,7 @@ const nodes = {};
 function get(id) { return nodes[id] || (nodes[id] = el(id)); }
 
 const sent = [];          // everything the page sent to the daemon
+const spawned = [];       // every argv the page would spawn
 const listeners = {};     // the channel's listeners
 
 const sandbox = {
@@ -52,6 +53,12 @@ const sandbox = {
                 addEventListener: function (t, f) { (listeners[t] = listeners[t] || []).push(f); },
                 send: function (data) { sent.push(JSON.parse(data)); },
             };
+        },
+        // A promise-like that never fires its handlers: enough for the page's .then chains.
+        spawn: function (argv) {
+            spawned.push(argv);
+            var p = { then: function () { return p; }, catch: function () { return p; } };
+            return p;
         },
     },
 };
@@ -71,6 +78,14 @@ check("it opened a channel", sent.length === 1, sent);
 check("as a stream channel", sent[0].opened.payload === "stream", sent[0].opened);
 check("to the daemon's unix socket", sent[0].opened.unix === "/run/cockpit-mcp/daemon.sock",
       sent[0].opened);
+
+console.log("=== it shows the daemon's log without ssh (issue 20)");
+check("the log tail was read at startup", spawned.some(function (a) {
+    return a[0] === "tail" && a[a.length - 1] === "/var/log/cockpit-mcp.log"; }), spawned);
+spawned.length = 0;
+get("log-refresh").listeners.click[0]({});
+check("the refresh button re-reads the log", spawned.length === 1
+      && spawned[0][0] === "tail", spawned);
 
 console.log("=== on connect it asks for status and history, once");
 fire("ready");

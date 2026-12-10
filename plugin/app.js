@@ -13,6 +13,10 @@
 // #12358) and cannot read the daemon's config.ini. Must match [daemon] socket_path.
 var SOCKET = "/run/cockpit-mcp/daemon.sock";
 
+// Where the daemon copies everything it prints ([daemon] log_path). The page shows the tail of
+// it: errors that used to need ssh are visible here. Must match the daemon default (issue 20).
+var LOG_PATH = "/var/log/cockpit-mcp.log";
+
 // Where install.sh might be. The page cannot ask the host where the plugin was installed, so it
 // probes the documented package directories and uses the first hit. cockpit.spawn needs an absolute
 // path, which is exactly what #12358 is about.
@@ -43,9 +47,20 @@ function esc(s) {
 
 // ===== Connection =====
 
+// tail, not cockpit.file: the log grows without bound and the page only ever wants its end.
+// No root needed: the daemon writes the file world-readable (0644).
+function loadLog() {
+    cockpit.spawn(["tail", "-n", "120", LOG_PATH], { err: "message" })
+        .then(function (out) { $("log-body").textContent = out; },
+              function (err) {
+                  $("log-body").textContent = "no log readable at " + LOG_PATH + " - "
+                      + (err.message || err) + " (the daemon may not run here at all)";
+              });
+}
+
 function connect() {
     chan = cockpit.channel({ payload: "stream", unix: SOCKET });
-    chan.addEventListener("ready", function () { setConn(true); send({ cmd: "status" }); load(); });
+    chan.addEventListener("ready", function () { setConn(true); send({ cmd: "status" }); load(); loadLog(); });
     chan.addEventListener("message", function (ev, data) { onLine(data); });
     chan.addEventListener("close", function (ev, opts) {
         setConn(false);
@@ -104,7 +119,7 @@ function showInstallLog(text, good) {
 
 function retryConnect() {
     // give systemd a moment to bring the socket up, then try again
-    setTimeout(function () { if (chan) chan.close(); connect(); }, 1500);
+    setTimeout(function () { if (chan) chan.close(); connect(); loadLog(); }, 1500);
 }
 
 function setConn(up) {
@@ -359,6 +374,7 @@ function showDetail(call) {
 
 function attachEvents() {
     $("refresh").addEventListener("click", load);
+    $("log-refresh").addEventListener("click", loadLog);
     $("btn-check-ver").addEventListener("click", checkUpdate);
     // I bottoni del banner vengono ricreati a ogni render, quindi handler sul contenitore.
     $("update-banner").addEventListener("click", function (e) {
@@ -418,6 +434,7 @@ function main() {
         return;
     }
     connect();
+    loadLog();
     checkUpdate();
 }
 

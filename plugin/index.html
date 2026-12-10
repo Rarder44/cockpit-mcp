@@ -76,6 +76,15 @@
     <!-- Output of the installer, shown only when the operator asked for it. -->
     <pre id="install-log" class="install-log" hidden></pre>
 
+    <!-- The daemon's own log (it tees everything it prints to a file): what used to need
+         ssh + journalctl is now on the page. Issue 20. -->
+    <section class="daemon-log">
+        <h2>Daemon log
+            <button id="log-refresh" type="button" class="pf-button pf-button--secondary">Refresh</button>
+        </h2>
+        <pre id="log-body" class="log-body">loading&hellip;</pre>
+    </section>
+
     <script src="version.js"></script>
     <script src="app.js"></script>
 </body>
