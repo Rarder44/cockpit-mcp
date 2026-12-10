@@ -406,6 +406,17 @@ function attachEvents() {
 
 function main() {
     attachEvents();
+    // senza cockpit.js la pagina e' mezza morta: dirlo invece di restare muta (issue 18).
+    if (typeof cockpit === "undefined") {
+        $("banner").className = "banner banner-danger";
+        $("banner").innerHTML = "Cockpit runtime not loaded (base1/cockpit.js). The page must be "
+            + "opened through Cockpit, e.g. <code>https://" + location.hostname + ":9090/cockpit-mcp/</code>"
+            + " — check the browser devtools (Network) for a failed cockpit.js request.";
+        checkStatus = { error: "cockpit runtime is not loaded on this page" };
+        renderUpdate();
+        console.error("[update] cockpit.js is not loaded; page URL: " + location.href);
+        return;
+    }
     connect();
     checkUpdate();
 }

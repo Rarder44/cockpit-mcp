@@ -146,6 +146,24 @@ async function main() {
           get("update-status").textContent);
     hangSpawn = false;
 
+    console.log("=== without the cockpit runtime the page says so, it does not die silent (issue 18)");
+    const sandbox2 = {
+        console: { log: function () {}, warn: function () {}, error: function () {} },
+        Promise: Promise, setTimeout: setTimeout, clearTimeout: clearTimeout,
+        location: { hostname: "server", href: "https://server:9090/cockpit-mcp/" },
+        document: { getElementById: get, querySelector: function () { return null; } },
+        // deliberate: no `cockpit` here
+    };
+    sandbox2.window = sandbox2;
+    vm.createContext(sandbox2);
+    vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "plugin", "version.js"), "utf8"), sandbox2);
+    vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "plugin", "app.js"), "utf8"), sandbox2);
+    check("the banner says the runtime is missing",
+          /Cockpit runtime not loaded/.test(get("banner").innerHTML), get("banner").innerHTML);
+    check("the banner says how to open the page", /cockpit-mcp/.test(get("banner").innerHTML));
+    check("the update status says it too",
+          /not loaded/.test(get("update-status").textContent), get("update-status").textContent);
+
     console.log("\nSUMMARY: " + passed + " passed, 0 failed");
     process.exit(0);
 }
