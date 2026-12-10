@@ -43,10 +43,12 @@ let releaseBody = JSON.stringify({
     assets: [{ name: "install.sh", browser_download_url: "https://example.test/install.sh" }],
 });
 let releaseFails = false;
+let hangSpawn = false;   // il caso issue 18: la promise non si risolve mai
 
 function responder(argv, opts) {
     spawns.push(argv);
     spawnOpts.push(opts);
+    if (hangSpawn) return new Promise(function () {});   // non settle, mai
     if (argv[0] !== "curl") return Promise.resolve("installer output");
     if (releaseFails) return Promise.reject(new Error("no network"));
     // The check hits the API; the download writes to a file.
@@ -59,6 +61,7 @@ const sandbox = {
     Promise: Promise,
     document: { getElementById: get, querySelector: function () { return null; } },
     setTimeout: setTimeout,
+    clearTimeout: clearTimeout,
     cockpit: { channel: function () { return { valid: true, addEventListener: function () {}, send: function () {}, close: function () {} }; }, spawn: responder },
 };
 sandbox.window = sandbox;
@@ -132,6 +135,16 @@ async function main() {
     let laterBtn = { id: "btn-dismiss-update" };
     get("update-banner").fire("click", { target: { closest: function () { return laterBtn; } } });
     check("clicking Later hides it", get("update-banner").hidden === true);
+
+    console.log("=== a check that never settles ends in a timeout, not a hang (issue 18)");
+    sandbox.UPDATE_CHECK_TIMEOUT = 50;
+    hangSpawn = true;
+    spawns.length = 0;
+    sandbox.checkUpdate();
+    await new Promise(function (r) { setTimeout(r, 200); });
+    check("the status says it timed out", /timed out/.test(get("update-status").textContent),
+          get("update-status").textContent);
+    hangSpawn = false;
 
     console.log("\nSUMMARY: " + passed + " passed, 0 failed");
     process.exit(0);

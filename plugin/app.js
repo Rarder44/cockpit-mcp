@@ -25,6 +25,7 @@ var chan = null;
 var update = null;       // {available, installed, latest, url} — banner aggiornamento
 var checkStatus = null;  // {text} or {error} — riga di stato sotto "Check for updates"
 var UPDATE_CACHE = "/tmp/cockpit-mcp-update-latest.sh";
+var UPDATE_CHECK_TIMEOUT = 15000;  // ms: oltre questo il check e' "appeso", non attende per sempre
 var calls = [];          // newest first
 var pending = {};        // id -> call, the ones waiting for a human
 var reasonFor = {};      // id -> the text typed in the reason box
@@ -189,40 +190,64 @@ function checkUpdate() {
     if (!UPDATE_REPO) return;
     checkStatus = { text: "Checking for updates…" };
     renderUpdate();
-    cockpit.spawn(["curl", "-fsSL", updateApiUrl()])
-        .then(function (out) {
-            var release;
-            try { release = JSON.parse(out); } catch (e) {
-                checkStatus = { error: "Update check failed: invalid response from GitHub" };
-                renderUpdate();
-                return;
-            }
-            var cur = asInt(VERSION), latest = asInt(release.tag_name);
-            // Installata "dev" (o non numerica) => se esiste un release, c'e' l'aggiornamento.
-            var available = cur === null ? latest !== null : (latest !== null && latest > cur);
-            var shUrl = null;
-            (release.assets || []).forEach(function (a) {
-                if (a.name === "install.sh" && a.browser_download_url) shUrl = a.browser_download_url;
-            });
-            if (available && shUrl) {
-                update = { available: true, installed: VERSION, latest: latest, url: shUrl };
-                checkStatus = null;
-            } else {
-                update = null;
-                checkStatus = { text: "Up to date (v" + VERSION + ")" };
-            }
+    console.log("[update] check: " + updateApiUrl());
+    var settled = false;
+    var timer = setTimeout(function () {
+        if (settled) return;
+        checkStatus = { error: "Update check timed out after " + (UPDATE_CHECK_TIMEOUT / 1000)
+            + "s — see the browser console for details" };
+        renderUpdate();
+    }, UPDATE_CHECK_TIMEOUT);
+    var p;
+    try {
+        p = cockpit.spawn(["curl", "-fsSL", updateApiUrl()], { err: "message" });
+    } catch (e) {
+        // Il spawn non e' nemmeno partito: dirlo invece di restare appesi.
+        clearTimeout(timer);
+        checkStatus = { error: "Update check could not start: " + (e.message || e) };
+        renderUpdate();
+        return;
+    }
+    p.then(function (out) {
+        settled = true; clearTimeout(timer);
+        console.log("[update] response head: " + String(out).slice(0, 200));
+        var release;
+        try { release = JSON.parse(out); } catch (e) {
+            checkStatus = { error: "Update check failed: invalid response from GitHub" };
             renderUpdate();
-        })
-        .catch(function (err) {
-            // Errore di rete: non un fallimento della pagina.
-            update = null;
-            checkStatus = { error: "Update check failed: " + (err.message || err) };
-            renderUpdate();
+            return;
+        }
+        var cur = asInt(VERSION), latest = asInt(release.tag_name);
+        // Installata "dev" (o non numerica) => se esiste un release, c'e' l'aggiornamento.
+        var available = cur === null ? latest !== null : (latest !== null && latest > cur);
+        var shUrl = null;
+        (release.assets || []).forEach(function (a) {
+            if (a.name === "install.sh" && a.browser_download_url) shUrl = a.browser_download_url;
         });
+        console.log("[update] installed=" + VERSION + " latest=" + release.tag_name
+            + " available=" + available);
+        if (available && shUrl) {
+            update = { available: true, installed: VERSION, latest: latest, url: shUrl };
+            checkStatus = null;
+        } else {
+            update = null;
+            checkStatus = { text: "Up to date (v" + VERSION + ")" };
+        }
+        renderUpdate();
+    })
+    .catch(function (err) {
+        // Errore di rete: non un fallimento della pagina, ma va visto.
+        settled = true; clearTimeout(timer);
+        console.warn("[update] check failed:", err);
+        update = null;
+        checkStatus = { error: "Update check failed: " + (err.message || err) };
+        renderUpdate();
+    });
 }
 
 function installUpdate() {
     if (!update || !update.url) return;
+    console.log("[update] install: " + update.url);
     checkStatus = { text: "Downloading and installing…" };
     renderUpdate();
     // NOTA: il file scaricato e' in /tmp (scrivibile dall'utente) e viene eseguito come root.
@@ -234,6 +259,7 @@ function installUpdate() {
             return cockpit.spawn(["bash", UPDATE_CACHE], { superuser: "try", err: "message" });
         })
         .then(function (out) {
+            console.log("[update] installer output: " + String(out).slice(0, 400));
             update = null;
             checkStatus = null;
             renderUpdate();
@@ -243,6 +269,7 @@ function installUpdate() {
             retryConnect();
         })
         .catch(function (err) {
+            console.warn("[update] install failed:", err);
             checkStatus = { error: "Update failed: " + (err.message || err) };
             renderUpdate();
             showInstallLog(err.message, false);
