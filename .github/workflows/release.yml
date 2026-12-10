@@ -27,14 +27,18 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.CI_PAT }}
         run: |
-          LAST=""
+          # "L'API ha risposto" e "l'API e' fallita" sono cose diverse: una lista
+          # vuota significa legitimately "mai pubblicato" → v1. Si riprova solo
+          # se la CHIAMATA fallisce (exit != 0); se risponde, si accetta quello che dice.
+          OK=false
+          OUT=""
           for i in 1 2 3; do
-            LAST=$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=1" \
-              --jq '.[0].tag_name // empty' 2>/dev/null | grep -o '[0-9]\+' | head -1 || true)
-            [ -n "$LAST" ] && break
+            if OUT=$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=1" \
+              --jq '.[0].tag_name // empty' 2>/dev/null); then OK=true; break; fi
             sleep 5
           done
-          [ -n "$LAST" ] || { echo "FALLITO: impossibile leggere l'ultimo release dall'API GitHub (3 tentativi). Niente release: meglio fallire che pubblicare v1." >&2; exit 1; }
+          $OK || { echo "FALLITO: impossibile leggere l'ultimo release dall'API GitHub (3 tentativi)." >&2; exit 1; }
+          LAST=$(echo "$OUT" | grep -o '[0-9]\+' | head -1 || true)
           NEW=$(( ${LAST:-0} + 1 ))
           # Skip se rispetto all'ultimo release tag non e' cambiato NIENTE
           # del contenuto spedito (plugin/ + daemon/ + config-DEFAULT.ini):
