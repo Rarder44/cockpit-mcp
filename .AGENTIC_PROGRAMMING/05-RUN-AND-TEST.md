@@ -1,6 +1,30 @@
 # 05 — How to run and test
 
-There is no application code yet. What exists is the **verification tooling** that produced the
+## Running the daemon
+
+    cp config-DEFAULT.ini config.ini     # then edit it
+    python3 -m daemon.main               # foreground, ctrl-c to stop
+    python3 daemon/config.py             # check the config without starting anything
+
+Drive it by hand:
+
+    curl -s -X POST http://127.0.0.1:8765/mcp -H 'Content-Type: application/json' \
+      -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"run_command","arguments":{"argv":["uname","-a"]}}}'
+
+## The unit tests
+
+    python3 tests/test_history.py
+    python3 tests/test_mcp_tools.py
+    python3 tests/test_control_socket.py
+
+Plain scripts, no framework, one feature each, stopping at the first failure. Run only the test for
+what you touched.
+
+---
+
+# Verification tooling for the sandbox
+
+There is no Cockpit plugin yet. What exists is the **verification tooling** that produced the
 sandbox measurements, and that tooling is the thing to re-run after any change to the sandbox recipe.
 
 ## The sandbox test suite

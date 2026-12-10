@@ -11,6 +11,29 @@ produce them.
 | `DESIGN-analysis.md` | The user's spec (R1–R8) checked against reality: why the MCP server cannot live in the plugin, the privilege-tier problem, the approval-mode protocol problems. |
 | `ANALYSIS-sandbox-and-transport.md` | Answers on transport (`stream`/`unix` channel, no polling), the read-only sandbox choice, and the **measured** test results. |
 
+## `daemon/`
+
+The host-side process. Phase 1: MCP endpoint, history, one tool.
+
+| File | What it is |
+|---|---|
+| `main.py` | Entry point: config → database → control socket → MCP endpoint. `python3 -m daemon.main [config.ini]` |
+| `config.py` | Reads `config.ini`; one assert per key with a message saying what to fix. `python3 daemon/config.py [file]` checks it without starting anything. |
+| `db.py` | SQLite history. Inline SQL, `CREATE TABLE IF NOT EXISTS`, parameters everywhere. One lock guards all access because the HTTP server uses one thread per request. |
+| `executor.py` | `run()` → `Result(exit_code, output, duration_ms)`. Never raises. **Phase 1 runs unsandboxed**; the `tier` argument is already there for phase 2. |
+| `mcp_http.py` | MCP over Streamable HTTP, by hand. Four methods; POST answered with plain JSON, no SSE stream (GET returns 405, which the spec allows). |
+| `control.py` | Unix socket for the Cockpit page, one JSON object per line: `status`, `recent`, `get`, `search`. Approve/reject arrive in phase 3. |
+
+## `tests/`
+
+Plain scripts, one feature each, fail fast, no framework. See `05-RUN-AND-TEST.md`.
+
+| File | Feature |
+|---|---|
+| `test_history.py` | a command that ran is in the history, with its outcome and truncation |
+| `test_mcp_tools.py` | an MCP client can handshake, list the tool, run a command, and get failures as results |
+| `test_control_socket.py` | the page can read the history over the unix socket |
+
 ## `tools/`
 
 | Script | Purpose |

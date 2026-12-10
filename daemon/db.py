@@ -1,0 +1,143 @@
+"""Command history in SQLite. Inline SQL, parameters everywhere, no ORM.
+
+Every command the daemon runs gets one row here, and this table is what the Cockpit page shows.
+Output is stored truncated: a journal dump must not become the biggest file on the host.
+
+The HTTP server handles each request in its own thread, and a sqlite3 connection may only be used by
+the thread that opened it. One database per process, so one lock guards all of it.
+"""
+import json
+import os
+import sqlite3
+import sys
+import threading
+import time
+
+_LOCK = threading.Lock()
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS calls (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at  REAL    NOT NULL,
+    connection  TEXT    NOT NULL DEFAULT 'default',
+    tier        TEXT    NOT NULL,
+    mode        TEXT    NOT NULL,
+    argv        TEXT    NOT NULL,
+    cwd         TEXT,
+    approval    TEXT    NOT NULL DEFAULT 'pending',
+    reason      TEXT,
+    exit_code   INTEGER,
+    duration_ms INTEGER,
+    output      TEXT,
+    output_bytes INTEGER NOT NULL DEFAULT 0,
+    truncated   INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS calls_created ON calls (created_at DESC);
+"""
+
+_INSERT_CALL = (
+    "INSERT INTO calls (created_at, connection, tier, mode, argv, cwd, approval) "
+    "VALUES (?, ?, ?, ?, ?, ?, 'pending')"
+)
+_UPDATE_CALL = (
+    "UPDATE calls SET exit_code=?, output=?, output_bytes=?, truncated=?, "
+    "duration_ms=?, approval=?, reason=? WHERE id=?"
+)
+
+
+def connect(path):
+    """Open (and create if needed) the history database. Returns None on failure, reason logged."""
+    try:
+        d = os.path.dirname(path)
+        if d and not os.path.isdir(d):
+            os.makedirs(d, exist_ok=True)
+        con = sqlite3.connect(path, check_same_thread=False)
+        con.row_factory = sqlite3.Row
+        con.executescript(SCHEMA)
+        con.commit()
+        return con
+    except Exception as e:
+        print(f"[db] cannot open {path}: {e}", file=sys.stderr)
+        return None
+
+
+def record(con, argv, cwd, tier, mode, connection="default"):
+    """Insert a pending call. Returns the row id, or -1."""
+    try:
+        with _LOCK:
+            cur = con.execute(_INSERT_CALL,
+                              (time.time(), connection, tier, mode, json.dumps(argv), cwd))
+            con.commit()
+            return cur.lastrowid
+    except Exception as e:
+        print(f"[db] cannot insert call: {e}", file=sys.stderr)
+        return -1
+
+
+def finish(con, row_id, exit_code, output, duration_ms, max_bytes,
+           approval="approved", reason=None):
+    """Store the outcome of a call. Returns True on success."""
+    if output is None:
+        output = ""
+    full = len(output.encode("utf-8", "replace"))
+    stored, truncated = output, 0
+    if full > max_bytes:
+        # keep the head: the interesting part of a command is usually at the start
+        stored = output.encode("utf-8", "replace")[:max_bytes].decode("utf-8", "replace")
+        truncated = 1
+    try:
+        with _LOCK:
+            con.execute(_UPDATE_CALL,
+                        (exit_code, stored, full, truncated, duration_ms, approval, reason, row_id))
+            con.commit()
+        return True
+    except Exception as e:
+        print(f"[db] cannot update call {row_id}: {e}", file=sys.stderr)
+        return False
+
+
+def set_approval(con, row_id, approval, reason=None):
+    """Record a human decision on a parked call. Returns True on success."""
+    try:
+        with _LOCK:
+            con.execute("UPDATE calls SET approval=?, reason=? WHERE id=?",
+                        (approval, reason, row_id))
+            con.commit()
+        return True
+    except Exception as e:
+        print(f"[db] cannot set approval on {row_id}: {e}", file=sys.stderr)
+        return False
+
+
+def get(con, row_id):
+    """One call as a dict, or None."""
+    try:
+        with _LOCK:
+            r = con.execute("SELECT * FROM calls WHERE id=?", (row_id,)).fetchone()
+        return dict(r) if r else None
+    except Exception as e:
+        print(f"[db] cannot read call {row_id}: {e}", file=sys.stderr)
+        return None
+
+
+def recent(con, limit=50):
+    """Newest calls first, as a list of dicts. Returns [] on failure."""
+    try:
+        with _LOCK:
+            rows = con.execute("SELECT * FROM calls ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+        return [dict(r) for r in rows]
+    except Exception as e:
+        print(f"[db] cannot list calls: {e}", file=sys.stderr)
+        return []
+
+
+def search(con, pattern, limit=50):
+    """Calls whose argv contains the pattern. Returns [] on failure."""
+    try:
+        with _LOCK:
+            rows = con.execute("SELECT * FROM calls WHERE argv LIKE ? ORDER BY id DESC LIMIT ?",
+                               (f"%{pattern}%", limit)).fetchall()
+        return [dict(r) for r in rows]
+    except Exception as e:
+        print(f"[db] cannot search calls: {e}", file=sys.stderr)
+        return []

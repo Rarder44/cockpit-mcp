@@ -1,0 +1,9 @@
+# No third-party dependencies: the daemon is Python standard library only.
+#
+# That is deliberate. The MCP methods needed here are four (initialize, notifications/initialized,
+# tools/list, tools/call) and the spec allows a POST answer to be plain JSON instead of an SSE
+# stream, so hand-rolling is less code than a dependency. It also keeps phase 6 (self-install)
+# trivial: no venv, no pip on a musl Alpine target.
+#
+# If a real client turns out to need more of the spec, revisit this decision rather than
+# patching around it.

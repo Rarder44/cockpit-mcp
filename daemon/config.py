@@ -1,0 +1,71 @@
+"""Read config.ini. One assert per key, with a message that says what to do about it."""
+import configparser
+import os
+import sys
+
+DEFAULTS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "config-DEFAULT.ini")
+CONFIG = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "config.ini")
+
+TIERS = ("read_only", "user", "admin")
+MODES = ("auto", "approval")
+
+
+def load(path=None):
+    """Return a dict of settings, or None if the config is unusable (the reason is logged)."""
+    path = path or CONFIG
+    cp = configparser.ConfigParser()
+    if not os.path.exists(path):
+        print(f"[config] {path} does not exist. Copy config-DEFAULT.ini to config.ini and edit it.",
+              file=sys.stderr)
+        return None
+    try:
+        cp.read(path)
+    except Exception as e:
+        print(f"[config] cannot parse {path}: {e}", file=sys.stderr)
+        return None
+
+    def get(section, key, cast, allowed=None):
+        # one assert per key: a missing or bad value must say which key and what is acceptable
+        assert cp.has_option(section, key), \
+            f"[config] {path} is missing [{section}] {key}. Copy it from config-DEFAULT.ini."
+        raw = cp.get(section, key).strip()
+        assert raw != "", f"[config] [{section}] {key} is empty. Set it in {path}."
+        try:
+            val = cast(raw)
+        except Exception:
+            print(f"[config] [{section}] {key} = {raw!r} is not a valid {cast.__name__}.", file=sys.stderr)
+            return None
+        if allowed is not None:
+            assert val in allowed, \
+                f"[config] [{section}] {key} = {val!r} must be one of {allowed}."
+        return val
+
+    cfg = {}
+    cfg["http_bind"] = get("daemon", "http_bind", str)
+    cfg["http_port"] = get("daemon", "http_port", int)
+    cfg["socket_path"] = get("daemon", "socket_path", str)
+    cfg["db_path"] = get("daemon", "db_path", str)
+    cfg["command_timeout_sec"] = get("limits", "command_timeout_sec", int)
+    cfg["max_output_bytes"] = get("limits", "max_output_bytes", int)
+    cfg["approval_timeout_sec"] = get("limits", "approval_timeout_sec", int)
+    cfg["default_tier"] = get("tiers", "default_tier", str, TIERS)
+    cfg["default_mode"] = get("tiers", "default_mode", str, MODES)
+    cfg["writable_paths"] = get("tiers", "writable_paths", str).split(",")
+
+    for k, v in cfg.items():
+        if v is None:
+            return None
+    assert cfg["http_port"] > 0 and cfg["http_port"] < 65536, \
+        f"[config] http_port = {cfg['http_port']} is not a port number."
+    return cfg
+
+
+if __name__ == "__main__":
+    # quick check without starting anything: python3 daemon/config.py
+    cfg = load(sys.argv[1] if len(sys.argv) > 1 else None)
+    if cfg:
+        for k in sorted(cfg):
+            print(f"  {k} = {cfg[k]}")
+        print("[config] SUMMARY: config is usable")
+    else:
+        print("[config] SUMMARY: config is NOT usable")

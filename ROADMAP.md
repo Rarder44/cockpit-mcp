@@ -30,13 +30,17 @@ in `RESEARCH-existing-projects.md`. What was measured on real hardware is in
 
 Not guesses; each one changes the code. See `ANALYSIS-sandbox-and-transport.md` §5.
 
-1. Writable paths per tier: `/tmp` only, or also a declared workspace directory?
-2. MCP endpoint transport: plain HTTP port, HTTPS behind a reverse proxy, or stdio-over-SSH?
-3. Approval style: one blocking tool call with a timeout, or request/poll (two tools)?
-4. Target distributions and minimum Cockpit version.
-5. May the daemon depend on `bubblewrap` (hard dependency) — and on `libcap-utils` for cap drops?
+All five answered by the operator ("use the defaults"), so nothing blocks coding any more:
 
-## Phase 1 — daemon skeleton (proves R3 + R4)
+1. Writable paths: **`/tmp` only** for now.
+2. Transport: **Streamable HTTP on a port**, localhost-bound.
+3. Approval: **one blocking call with a timeout**.
+4. Target: **Fedora + Debian/Ubuntu, Cockpit >= 265**.
+5. Dependencies: **`bubblewrap` yes** (it is the containment mechanism), `libcap-utils` yes for the
+   `CAP_KILL` drop. The daemon itself stays **stdlib-only Python** — no MCP library; see
+   `requirements.txt` for why that is a decision and not laziness.
+
+## Phase 1 — daemon skeleton (proves R3 + R4) — **DONE**
 
 Smallest thing an external MCP client can talk to.
 
