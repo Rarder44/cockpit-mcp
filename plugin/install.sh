@@ -54,20 +54,23 @@ for pm in apk dnf apt-get; do command -v "$pm" >/dev/null 2>&1 && { pick="$pm"; 
 if [ -z "$pick" ]; then
     fail "no package manager found (apk/dnf/apt-get); install bubblewrap manually"
 else
+    # Il nome del pacchetto per capsh cambia per distro; e' gia' presente sulla
+    # maggior parte dei sistemi, quindi si installa solo se manca.
+    case "$pick" in
+        apk)     cap_pkg=libcap-utils ;;
+        dnf)     cap_pkg=libcap ;;
+        apt-get) cap_pkg=libcap2-bin ;;
+    esac
+    deps="bubblewrap util-linux"
+    command -v capsh >/dev/null 2>&1 || deps="$deps $cap_pkg"
     case "$pick" in
         apk)
-            for p in bubblewrap libcap-utils util-linux; do
-                run "install $p" "$pick" add --no-cache "$p"
-            done ;;
+            for p in $deps; do run "install $p" "$pick" add --no-cache "$p"; done ;;
         dnf)
-            for p in bubblewrap libcap-utils util-linux; do
-                run "install $p" "$pick" install -y "$p"
-            done ;;
+            for p in $deps; do run "install $p" "$pick" install -y "$p"; done ;;
         apt-get)
             run "update index" "$pick" update -qq
-            for p in bubblewrap libcap-utils util-linux; do
-                run "install $p" "$pick" install -y "$p"
-            done ;;
+            for p in $deps; do run "install $p" "$pick" install -y "$p"; done ;;
     esac
 fi
 
