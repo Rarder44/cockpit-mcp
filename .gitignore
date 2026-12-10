@@ -1,0 +1,33 @@
+# --- agent harness / private state: never belongs in the repo ---
+.pi/
+.telegram/
+.secrets/
+issues/_current.MD
+
+# --- local overrides that may carry real credentials ---
+.env
+*.local
+config.ini
+!config-DEFAULT.ini
+
+# --- python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+
+# --- node / cockpit plugin build output ---
+node_modules/
+dist/
+
+# --- editors and OS noise ---
+*.swp
+*~
+.DS_Store
+
+# --- test artefacts ---
+*.log
+/tmp/
