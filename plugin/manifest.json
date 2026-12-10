@@ -1,0 +1,16 @@
+{
+    "version": "0",
+    "tools": {
+        "index": {
+            "label": "MCP",
+            "path": "index.html",
+            "order": 90,
+            "icons": {
+                "16": "icon.svg"
+            }
+        }
+    },
+    "requires": {
+        "cockpit": "265"
+    }
+}

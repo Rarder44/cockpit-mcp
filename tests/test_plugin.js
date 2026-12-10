@@ -1,0 +1,130 @@
+/*
+ * One feature: the Cockpit page talks to the daemon the way it is supposed to.
+ *
+ *   node tests/test_plugin.js
+ *
+ * There is no Cockpit here, so `cockpit` and `document` are stubbed. That is enough to check the
+ * part that can actually go wrong: the socket it dials, the messages it sends, and whether it
+ * polls (it must not).
+ */
+"use strict";
+const fs = require("fs");
+const path = require("path");
+const vm = require("vm");
+
+let passed = 0, failed = 0;
+function check(name, cond, detail) {
+    if (cond) { console.log("  PASS  " + name); passed++; }
+    else {
+        console.log("  FAIL  " + name + " " + (detail === undefined ? "" : JSON.stringify(detail)));
+        console.log("\nSUMMARY: stopping at the first failure");
+        process.exit(1);
+    }
+}
+
+// ===== a DOM small enough to read =====
+function el(id) {
+    return {
+        id: id, innerHTML: "", textContent: "", className: "", hidden: true, value: "",
+        listeners: {},
+        addEventListener: function (t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); },
+        fire: function (t, e) { (this.listeners[t] || []).forEach(function (f) { f(e || {}); }); },
+        closest: function () { return null; },
+    };
+}
+const nodes = {};
+function get(id) { return nodes[id] || (nodes[id] = el(id)); }
+
+const sent = [];          // everything the page sent to the daemon
+const listeners = {};     // the channel's listeners
+
+const sandbox = {
+    console: console,
+    document: {
+        getElementById: get,
+        querySelector: function () { return { value: "reason from the box" }; },
+    },
+    cockpit: {
+        channel: function (opts) {
+            sent.push({ opened: opts });
+            return {
+                valid: true,
+                addEventListener: function (t, f) { (listeners[t] = listeners[t] || []).push(f); },
+                send: function (data) { sent.push(JSON.parse(data)); },
+            };
+        },
+    },
+};
+sandbox.window = sandbox;
+
+vm.createContext(sandbox);
+vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "plugin", "app.js"), "utf8"), sandbox);
+
+function fire(type, data) { (listeners[type] || []).forEach(function (f) { f({}, data); }); }
+function clearSent() { sent.length = 0; }
+
+console.log("=== the page dials the daemon's socket");
+check("it opened a channel", sent.length === 1, sent);
+check("as a stream channel", sent[0].opened.payload === "stream", sent[0].opened);
+check("to the daemon's unix socket", sent[0].opened.unix === "/run/cockpit-mcp/daemon.sock",
+      sent[0].opened);
+
+console.log("=== on connect it asks for status and history, once");
+fire("ready");
+check("status was requested", sent.some(function (m) { return m.cmd === "status"; }), sent);
+check("history was requested", sent.some(function (m) { return m.cmd === "recent"; }), sent);
+clearSent();
+
+console.log("=== status becomes the banner, and admin+auto is loud about it");
+fire("message", JSON.stringify({ tier: "admin", mode: "auto", tools: ["run_command"] }));
+check("the banner is the danger style", get("banner").className.indexOf("banner-danger") >= 0,
+      get("banner").className);
+check("the banner says nothing will stop it",
+      /admin \+ auto/.test(get("banner").textContent), get("banner").textContent);
+
+fire("message", JSON.stringify({ tier: "read_only", mode: "approval" }));
+check("a safe combination is not alarming", get("banner").className.indexOf("banner-ok") >= 0);
+check("it says the operator approves", /approve each command/.test(get("banner").textContent),
+      get("banner").textContent);
+
+console.log("=== pending approvals render with a reason box");
+fire("message", JSON.stringify({ event: "pending", id: 7, argv: ["systemctl", "restart", "nginx"],
+                                 tier: "admin" }));
+check("the approval section is shown", get("approvals").hidden === false);
+check("the command is on screen", get("approval-list").innerHTML.indexOf("systemctl restart nginx") >= 0,
+      get("approval-list").innerHTML);
+check("a reason box exists", /textarea/.test(get("approval-list").innerHTML));
+
+console.log("=== approve and reject send what the daemon expects");
+let approveBtn = { getAttribute: function (k) { return k === "data-act" ? "approve" : "7"; } };
+get("approval-list").listeners.click[0]({ target: { closest: function () { return approveBtn; } } });
+check("approve was sent with the id", sent.some(function (m) {
+    return m.cmd === "approve" && m.id === 7; }), sent);
+
+let rejectBtn = { getAttribute: function (k) { return k === "data-act" ? "reject" : "7"; } };
+get("approval-list").listeners.click[0]({ target: { closest: function () { return rejectBtn; } } });
+check("reject was sent with the id and the typed reason", sent.some(function (m) {
+    return m.cmd === "reject" && m.id === 7 && m.reason === "reason from the box"; }), sent);
+
+console.log("=== resolved events clean up and refresh");
+clearSent();
+fire("message", JSON.stringify({ event: "resolved", id: 7, decision: "rejected", reason: "no" }));
+check("the approval section hides again", get("approvals").hidden === true);
+check("the page re-read the history", sent.some(function (m) { return m.cmd === "recent"; }), sent);
+
+console.log("=== it does not poll");
+// After connecting and the events above, the only traffic must be the requests the user or an
+// event caused. Wait a moment and assert nothing appeared on its own.
+clearSent();
+setTimeout(function () {
+    check("no background traffic", sent.length === 0, sent);
+
+    console.log("=== a dead daemon is reported, not a blank page");
+    fire("close", { problem: "not-found" });
+    check("the banner explains it", /is cockpit-mcp installed/.test(get("banner").textContent),
+          get("banner").textContent);
+    check("the connection light goes red", get("conn").className.indexOf("conn-down") >= 0);
+
+    console.log("\nSUMMARY: " + passed + " passed, " + failed + " failed");
+    process.exit(0);
+}, 400);

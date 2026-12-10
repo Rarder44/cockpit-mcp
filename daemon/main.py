@@ -11,13 +11,13 @@ from . import config, control, db, mcp_http
 
 def main():
     path = sys.argv[1] if len(sys.argv) > 1 else None
-    print("[main] stage 1/3 config")
+    print("[main] stage 1/4 config")
     cfg = config.load(path)
     if cfg is None:
         print("[main] SUMMARY: failed (bad config)", file=sys.stderr)
         return 1
 
-    print("[main] stage 2/3 history database")
+    print("[main] stage 2/4 history database")
     con = db.connect(cfg["db_path"])
     if con is None:
         print(f"[main] SUMMARY: failed (cannot open {cfg['db_path']})", file=sys.stderr)

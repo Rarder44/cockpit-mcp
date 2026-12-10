@@ -22,11 +22,11 @@ SCP_OPTS="-P $PORT -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
 rsh() { "$SSHPASS" -p "$PASS" ssh $SSH_OPTS "$USER@$HOST" "$@" 2>&1 | grep -v "Permanently added"; }
 
 TESTS=("$@")
-[ ${#TESTS[@]} -gt 0 ] || TESTS=($(cd "$HERE" && ls tests/test_*.py))
+[ ${#TESTS[@]} -gt 0 ] || TESTS=($(cd "$HERE" && ls tests/test_* 2>/dev/null))
 
 echo "=== syncing daemon/, tests/ and config-DEFAULT.ini to $HOST"
 rsh "rm -rf $REMOTE && mkdir -p $REMOTE" >/dev/null
-"$SSHPASS" -p "$PASS" scp -rq $SCP_OPTS "$HERE/daemon" "$HERE/tests" \
+"$SSHPASS" -p "$PASS" scp -rq $SCP_OPTS "$HERE/daemon" "$HERE/tests" "$HERE/plugin" \
     "$HERE/config-DEFAULT.ini" "$USER@$HOST:$REMOTE/" 2>&1 | grep -v "Permanently added"
 rsh "ls $REMOTE"
 
@@ -42,7 +42,12 @@ rsh "cd $REMOTE && echo '$PASS' | sudo -S -p '' bash -c '
   for t in ${TESTS[*]}; do
     echo
     echo \"---------------- \$t\"
-    python3 \"\$t\" || fail=1
+    case \"\$t\" in
+      # the plugin page is JavaScript; everything else is Python
+      *.js) if command -v node >/dev/null 2>&1; then node \"\$t\" || fail=1
+            else echo \"  SKIP  node is not installed\"; fi ;;
+      *)    python3 \"\$t\" || fail=1 ;;
+    esac
   done
   echo
   if [ \$fail = 0 ]; then echo \"OVERALL: all tests passed\"; else echo \"OVERALL: at least one test FAILED\"; fi

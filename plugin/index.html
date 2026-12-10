@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<!--
+  The Cockpit page for cockpit-mcp. No build step: plain script tag, no bundler, no CDN.
+-->
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>MCP</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <link rel="stylesheet" href="style.css">
+    <script src="../../base1/cockpit.js"></script>
+</head>
+<body>
+    <!-- The mode banner. With auto + admin the operator is the only safety net, so this is never
+         allowed to disappear: it is the one thing on screen that says what the model may do. -->
+    <div id="banner" class="banner banner-unknown">connecting to the daemon&hellip;</div>
+
+    <header class="toolbar">
+        <div class="toolbar-left">
+            <label class="search">
+                <input type="search" id="search" placeholder="Search commands by argument&hellip;">
+            </label>
+            <button id="refresh" type="button" class="pf-button pf-button--secondary">Refresh</button>
+        </div>
+        <div class="toolbar-right">
+            <span id="conn" class="conn conn-down">disconnected</span>
+        </div>
+    </header>
+
+    <!-- Approvals live above the history: they are the things that need a human right now. -->
+    <section id="approvals" class="approvals" hidden>
+        <h2>Waiting for your decision</h2>
+        <div id="approval-list"></div>
+    </section>
+
+    <section class="history">
+        <h2>Commands</h2>
+        <div id="calls"></div>
+    </section>
+
+    <!-- The output of one call, filled in when a row is opened. Fetched separately so that nothing
+         large is ever pushed down the channel (cockpit #12580). -->
+    <section id="detail" class="detail" hidden>
+        <h2 id="detail-title">Output</h2>
+        <pre id="detail-body"></pre>
+        <button id="detail-close" type="button" class="pf-button pf-button--secondary">Close</button>
+    </section>
+
+    <script src="app.js"></script>
+</body>
+</html>
