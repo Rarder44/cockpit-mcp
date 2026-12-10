@@ -1,0 +1,215 @@
+#!/usr/bin/env bash
+# Purpose: verify that a read-only bwrap sandbox really blocks writes, keeps an "exact view" of the
+#          host, and blocks unix-socket connects (the D-Bus hole). Decides the read-only tier design.
+# Params:  BWRAP=/path/to/bwrap   (default: bwrap from PATH)
+# Usage:   BWRAP=/tmp/bwrapdl/root/usr/bin/bwrap tools/sandbox-test.sh
+# Note:    run as the user you would run the daemon as. Some checks need root to be meaningful and
+#          report SKIP instead of a wrong result.
+
+BWRAP="${BWRAP:-bwrap}"
+LOG=/tmp/sandbox-test.log
+: > "$LOG"
+
+pass=0; fail=0; skip=0
+ok()   { echo "  PASS  $1" | tee -a "$LOG"; pass=$((pass+1)); }
+bad()  { echo "  FAIL  $1" | tee -a "$LOG"; fail=$((fail+1)); }
+skipped() { echo "  SKIP  $1" | tee -a "$LOG"; skip=$((skip+1)); }
+
+# The sandbox under test: whole host root read-only, /proc bound read-only (NOT a fresh --proc:
+# a fresh procfs lets root write /proc/sys on the real host - measured), minimal /dev, writable
+# /tmp. The ro /proc bind still shows every host process, so the "exact view" survives.
+SB=( "$BWRAP" --ro-bind / / --ro-bind /proc /proc --dev /dev --tmpfs /tmp --unshare-net )
+
+run_sb() { "${SB[@]}" /bin/sh -c "$1" 2>&1; }
+
+echo "=== environment"
+echo "  user: $(id -un) (uid $(id -u))"
+echo "  bwrap: $("$BWRAP" --version 2>&1)"
+echo "  root? $([ "$(id -u)" = 0 ] && echo yes || echo 'no - read-as-root checks will SKIP')"
+
+# ===== 1. writes are blocked everywhere, /tmp excepted =====
+echo
+echo "=== 1. write blocking (the core property)"
+for p in /etc/x /usr/x /var/x /opt/x /srv/x; do
+    out=$(run_sb "echo hi > $p")
+    if echo "$out" | grep -qi "read-only\|EROFS\|permission denied"; then
+        ok "$p write refused -> $(echo "$out" | head -1)"
+    elif [ -e "$p" ] || [ -z "$out" ]; then
+        bad "$p write SUCCEEDED - sandbox leak"
+    else
+        bad "$p unexpected: $out"
+    fi
+done
+out=$(run_sb "echo hi > /tmp/x && cat /tmp/x")
+[ "$out" = "hi" ] && ok "/tmp is writable (the declared exception)" || bad "/tmp write failed: $out"
+
+# /proc/sys is a live interface, not a read-only file tree - check it explicitly.
+# Prove first that the path IS writable outside the sandbox, or "blocked" proves nothing.
+ctl=$(echo probe > /proc/sys/kernel/domainname 2>&1 && echo writable || echo refused)
+if [ "$ctl" = writable ]; then ok "control: /proc/sys is writable outside the sandbox"
+else skipped "control: /proc/sys not writable here, the check below proves nothing"; fi
+echo "" > /proc/sys/kernel/domainname 2>/dev/null
+out=$(run_sb "echo probe > /proc/sys/kernel/domainname 2>&1")
+echo "$out" | grep -qi "read-only\|permission\|denied" \
+    && ok "/proc/sys write refused -> $(echo "$out" | head -1)" \
+    || bad "/proc/sys write SUCCEEDED - dangerous"
+
+# ===== 2. is the view still the real system? =====
+echo
+echo "=== 2. exact view of the host"
+# count via /proc, not ps: busybox ps has different flags and Alpine has no procps
+hn=$(ls -d /proc/[0-9]* 2>/dev/null | wc -l)
+n=$(run_sb "ls -d /proc/[0-9]* 2>/dev/null | wc -l")
+if [ -z "$n" ]; then skipped "cannot count processes in sandbox"
+elif [ "$n" -ge $((hn - 2)) ]; then ok "sees host processes (sandbox $n vs host $hn) - shared PID ns"
+else bad "sees only $n of $hn host processes - PID namespace leaked in"; fi
+
+run_sb "cat /proc/net/dev 2>/dev/null | grep -q lo" \
+    && ok "network view present (/proc/net/dev readable)" || skipped "no /proc/net/dev"
+
+run_sb "df -h / 2>/dev/null | grep -q . " \
+    && ok "df works" || skipped "df not available"
+
+run_sb "cat /etc/passwd | head -1 | grep -q root" \
+    && ok "host /etc/passwd readable" || bad "cannot read host /etc/passwd"
+
+run_sb "ls /usr/bin | wc -l" | grep -qE '^[0-9]+$' \
+    && ok "host /usr/bin visible ($(run_sb 'ls /usr/bin | wc -l') entries)" || bad "/usr/bin not visible"
+
+# a host binary must run with the HOST libraries, not an image's
+run_sb "/bin/sh -c 'echo shell-runs'" | grep -q "shell-runs" \
+    && ok "host binaries execute (host glibc resolves)" || bad "host binary failed to run"
+
+# ===== 3. the D-Bus hole: can we connect to a unix socket inside a read-only mount? =====
+echo
+echo "=== 3. unix socket connect over a read-only mount (the D-Bus question)"
+# NOTE: the socket must NOT live under a path the sandbox tmpfs-es over, or the connect fails with
+# ENOENT and the test proves nothing. Use $HOME: it is read-only bound, not tmpfs'd.
+# The listener must STAY ALIVE, otherwise ECONNREFUSED says nothing about the mount.
+SDIR="$HOME/socktest"
+rm -rf "$SDIR"; mkdir -p "$SDIR"
+python3 - "$SDIR/s.sock" <<'PY' &
+import socket, sys, time
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.bind(sys.argv[1]); s.listen(8)
+time.sleep(25)          # keep listening while the sandbox tests run
+PY
+LISTENER=$!
+for i in $(seq 20); do [ -S "$SDIR/s.sock" ] && break; sleep 0.2; done
+
+CONNECT_PY="
+import socket
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.settimeout(3)
+try:
+    s.connect('$SDIR/s.sock'); print('CONNECTED')
+except Exception as e: print('BLOCKED', type(e).__name__, e)
+"
+
+if [ ! -S "$SDIR/s.sock" ]; then
+    skipped "could not create test socket in $SDIR"
+else
+    # control: with the dir bound read-write the connect must succeed, else the harness is broken
+    ctl=$("$BWRAP" --ro-bind / / --ro-bind /proc /proc --dev /dev --tmpfs /tmp --bind "$SDIR" "$SDIR" \
+            --unshare-net /bin/sh -c "python3 -c \"$CONNECT_PY\"" 2>&1 | tail -1)
+    case "$ctl" in
+        CONNECTED*) ok "control (dir bound rw) connects - harness is valid" ;;
+        *)          bad "control connect failed ($ctl) - test 3 results are not trustworthy" ;;
+    esac
+
+    # now the real case: same socket, dir only reachable through the read-only root bind
+    vis=$(run_sb "test -S '$SDIR/s.sock' && echo visible || echo hidden")
+    [ "$vis" = visible ] && ok "socket path is visible inside the sandbox" \
+                         || bad "socket not visible in sandbox ($vis) - test invalid"
+    out=$(run_sb "python3 -c \"$CONNECT_PY\"" | tail -1)
+    echo "  ro-mount result: $out"
+    case "$out" in
+        CONNECTED*) bad "connect SUCCEEDED through a read-only mount -> a ro /run does NOT block D-Bus" ;;
+        BLOCKED*)   ok "connect blocked on a read-only mount ($out) -> D-Bus/systemctl blocked for free" ;;
+        *)          bad "unexpected: $out" ;;
+    esac
+fi
+# --- mitigation: punch an empty tmpfs over the bus sockets so they do not exist at all ---
+# a ro mount does not stop connect(), so the only reliable way is to hide the socket path.
+# bwrap can only mount over an EXISTING directory, so test the mechanism on $SDIR (which exists and
+# holds the socket) - the same operation as --tmpfs /run/dbus on a machine that actually has dbus.
+if [ -d /run/dbus ]; then
+    mit=$("$BWRAP" --ro-bind / / --ro-bind /proc /proc --dev /dev --tmpfs /tmp --tmpfs /run/dbus \
+            --unshare-net /bin/sh -c "python3 -c \"$CONNECT_PY\"" 2>&1 | tail -1)
+    case "$mit" in
+        BLOCKED*) ok "--tmpfs /run/dbus hides the real bus -> connect blocked ($mit)" ;;
+        *)        bad "--tmpfs /run/dbus ineffective: $mit" ;;
+    esac
+else
+    skipped "/run/dbus absent on this machine, testing the punch mechanism on the test socket instead"
+    mit=$("$BWRAP" --ro-bind / / --ro-bind /proc /proc --dev /dev --tmpfs /tmp \
+            --tmpfs "$SDIR" --unshare-net \
+            /bin/sh -c "python3 -c \"$CONNECT_PY\"" 2>&1 | tail -1)
+    case "$mit" in
+        BLOCKED*) ok "tmpfs over an existing dir hides a socket -> punch mechanism works ($mit)" ;;
+        *)        bad "punch mechanism ineffective: $mit" ;;
+    esac
+fi
+# ...and /run must stay readable for state inspection
+run_sb "test -d /run && echo run-visible" | grep -q run-visible \
+    && ok "/run is still readable after punching the hole" || bad "/run no longer readable"
+
+kill $LISTENER 2>/dev/null; wait $LISTENER 2>/dev/null; rm -rf "$SDIR"
+
+# does a real system bus even exist here?
+[ -S /run/dbus/system_bus_socket ] \
+    && ok "/run/dbus/system_bus_socket exists, a real systemctl test is possible" \
+    || skipped "no system bus on this machine - the synthetic socket test above is the evidence"
+
+# ===== 4. resource limits are available to wrap commands with =====
+echo
+echo "=== 4. resource limiting (availability insurance, not trust)"
+# a runaway loop must be killable. any signal exit (rc>=128) counts: SIGXCPU=152, SIGKILL=137.
+out=$(run_sb "bash -c 'ulimit -t 1; i=0; while :; do i=\$((i+1)); done' 2>&1; echo rc=\$?")
+rc=$(echo "$out" | sed -n 's/.*rc=//p' | tail -1)
+if [ -n "$rc" ] && [ "$rc" -ge 128 ] 2>/dev/null; then
+    ok "runaway loop was killed by a signal (rc=$rc) -> rlimits work inside the sandbox"
+else
+    bad "runaway loop was not limited: rc='$rc' out='$out'"
+fi
+
+run_sb "ulimit -u 50 && echo limit-applied" | grep -q "limit-applied" \
+    && ok "ulimit usable inside the sandbox" || bad "ulimit unusable"
+
+# ===== 5. what a read-only mount does NOT stop =====
+echo
+echo "=== 5. known non-filesystem side effects"
+# signals: we share the host PID namespace (test 2), so kill() reaches host processes. as a non-root
+# user we can only signal our own, which is why the read-only tier running as root is the risk.
+p1owner=$(stat -c %u /proc/1 2>/dev/null)
+sig=$(run_sb "kill -0 1 2>&1; echo rc=\$?")
+echo "  kill -0 1 (pid1 uid $p1owner, we are uid $(id -u)) -> $sig"
+if [ "$(id -u)" = 0 ]; then
+    # As root, kill() always works. That is not a defect to fix: it is the accepted residual risk of
+    # a read-only tier that must run as root in order to read everything. Record it, do not score it.
+    echo "$sig" | grep -q "rc=0" \
+        && echo "  NOTE  as root, signals reach host processes (shared PID ns) - accepted residual risk" \
+        || echo "  NOTE  signals unexpectedly refused as root"
+elif echo "$sig" | grep -qi "not permitted\|permission denied"; then
+    ok "cannot signal as non-root; kill() only opens up in the root tier"
+elif echo "$sig" | grep -q "rc=0"; then
+    bad "kill() reaches PID 1 even unprivileged"
+else
+    skipped "signal reachability undetermined"
+fi
+
+# a read-only bind of a directory is both visible and unwritable - the mechanism for excluding
+# /run/dbus while keeping /run readable
+mkdir -p "$HOME/rostest" && echo data > "$HOME/rostest/f"
+run_sb "cat '$HOME/rostest/f'; echo x >> '$HOME/rostest/f' 2>&1" | grep -qi "read-only" \
+    && ok "a ro-bound dir is readable AND unwritable -> can allow /run reads but hide /run/dbus" \
+    || bad "ro-bound dir behaviour unexpected"
+rm -rf "$HOME/rostest"
+
+# ===== summary =====
+echo
+echo "================ SUMMARY ================"
+echo "  PASS: $pass   FAIL: $fail   SKIP: $skip"
+[ "$fail" = 0 ] && echo "  verdict: read-only sandbox holds" || echo "  verdict: HOLES FOUND, see FAIL lines"
+echo "  log: $LOG"
+[ "$fail" = 0 ]

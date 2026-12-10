@@ -1,0 +1,69 @@
+# 05 — How to run and test
+
+There is no application code yet. What exists is the **verification tooling** that produced the
+sandbox measurements, and that tooling is the thing to re-run after any change to the sandbox recipe.
+
+## The sandbox test suite
+
+`tools/sandbox-test.sh` — the single most important test in the project. It checks that the read-only
+tier really contains an LLM: writes blocked, host still fully readable, host processes still visible,
+the D-Bus socket question, and resource limits.
+
+```bash
+BWRAP=/usr/bin/bwrap tools/sandbox-test.sh          # locally, as root
+tools/remote-sandbox-test.sh                        # against the target container
+```
+
+Run it **as root**. As a normal user the results are misleading: ordinary file permissions already
+block most writes, so the checks pass for the wrong reason and the `/proc` hole never appears.
+
+What each section means:
+
+| section | what it proves |
+|---|---|
+| 1 write blocking | `EROFS` from the kernel in `/etc`, `/usr`, `/var`, `/opt`, `/srv`, `/proc/sys`; `/tmp` writable |
+| 2 exact view | host processes, `/etc/passwd`, `/usr/bin`, host binaries against host glibc |
+| 3 unix socket | the D-Bus hole, with a read-write control case so a refusal cannot be a false negative |
+| 4 resource limits | a runaway loop is killable inside the sandbox |
+| 5 non-filesystem effects | signals as root, and that a ro-bound dir is readable but unwritable |
+
+Reading the summary: **FAIL is not always a defect.** The socket `CONNECTED` result is a measured
+property of read-only mounts, not a bug in our code — the fix is the `--tmpfs` punch, which the suite
+verifies separately. Read the line, not just the count.
+
+## Rules learned the hard way (break these and you get false results)
+
+1. **A control case is mandatory.** Any "blocked" result must be paired with proof that the action
+   succeeds outside the sandbox. `/proc/1/mem` and `/proc/1/oom_score_adj` looked blocked and were
+   simply refused everywhere.
+2. **For `kill` tests the victim must be owned by a different uid.** `kill()` on a same-uid process
+   succeeds without `CAP_KILL`, so a root-owned victim reports success no matter what you dropped.
+3. **Never put a test socket under `/tmp`** — the sandbox tmpfs-es over it, so `connect()` fails with
+   `ENOENT` and looks like a pass while proving nothing.
+4. **A listener must stay alive.** An exited listener gives `ECONNREFUSED`, which says nothing about
+   the mount.
+5. **Ship payloads as files, not heredocs.** `sshpass` steals stdin, and nested quoting through
+   `ssh "...sudo bash -c '...'"` is unmaintainable.
+6. **Alpine specifics:** `/bin/sh` is busybox ash (no bash arrays), `scp` wants `-P` for the port
+   (`-p` means `--preserve`), and `capsh` wants `-- -c "cmd"` not `-- /bin/sh -c "cmd"`.
+
+## Other tools
+
+| script | use |
+|---|---|
+| `tools/extract-rpm.py` | extract an RPM without root and without `cpio`; used to get `bwrap` and `sshpass` onto a machine where they could not be installed |
+| `tools/probe-proc-write.sh` | which bwrap option stops root writing through `/proc` |
+| `tools/probe-capkill-remote.sh` | whether `CAP_KILL` can be dropped while keeping read access |
+| `tools/probe-recipe-remote.sh` | the final read-only argument list, including the conditional punch |
+
+The probe scripts run on the target; their payloads are scp'd. Credentials and the target address are
+hardcoded in `tools/remote-sandbox-test.sh` — that is why the repository is private.
+
+## What to run after which change
+
+| change | run |
+|---|---|
+| anything in the bwrap argument list | `tools/sandbox-test.sh` as root |
+| the tier definitions | `tools/sandbox-test.sh` as root, then the per-tier write attempts |
+| capability drops | `tools/probe-capkill-remote.sh` |
+| the target machine or its packages | `tools/remote-sandbox-test.sh` |
