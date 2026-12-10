@@ -1,7 +1,11 @@
-#!/usr/bin/env bash
+#!/bin/sh
 #
 # Installs the cockpit-mcp daemon on this host. The Cockpit page runs this as root after the
 # operator presses "Install"; it is never run silently on page load.
+#
+# POSIX sh on purpose (issue 21): the page spawns it directly and the updater spawns
+# `sh <script>`, so a host without bash must still work. Keep it POSIX: no [[, no arrays,
+# no pipefail.
 #
 # Usage:   sudo install.sh [--dry-run] [--config PATH]
 #          --dry-run  print what would happen and touch nothing (this is what the tests use)
@@ -126,10 +130,11 @@ if [ -d "$HERE/../daemon" ]; then
     run "install daemon code in $DDEST/daemon" cp -a "$HERE/../daemon/." "$DDEST/daemon/"
     # La cache di byte compiled di un'altra macchina non serve a questa.
     run "drop stale __pycache__" rm -rf "$DDEST/daemon/__pycache__"
-elif [ -d "$DDEST" ] && [ -f "$DDEST/daemon/main.py" ]; then
-    # gia' installato in precedenza (aggiornamento del solo plugin): niente da fare.
-    note "$DDEST already has the daemon code, leaving it alone"
 else
+    # Plugin-only install (pulsante Install della pagina, updater, installazione manuale dalla
+    # sola cartella del plugin): ogni release contiene anche daemon code nuovo, quindi si
+    # scarica e si reinstalla SEMPRE. Il vecchio "gia' installato, lascio stare" faceva si' che
+    # un aggiornamento non toccava mai il daemon (issue 21: la EACCES della socket restava).
     fetch_daemon
 fi
 
@@ -153,7 +158,7 @@ fi
 echo "--- systemd unit"
 if command -v systemctl >/dev/null 2>&1; then
     if [ "$DRY" = 1 ]; then
-        echo "  [dry]   write $UNIT and enable+start cockpit-mcp.service"
+        echo "  [dry]   write $UNIT and enable+restart cockpit-mcp.service"
         ok=$((ok+1))
     else
         cat > "$UNIT" <<UNIT
@@ -176,7 +181,9 @@ UNIT
         say "wrote $UNIT"
         run "daemon-reload" systemctl daemon-reload
         run "enable cockpit-mcp" systemctl enable cockpit-mcp.service
-        run "start cockpit-mcp" systemctl start cockpit-mcp.service
+        # restart, not start: su un servizio gia' attivo "start" e' un no-op e il processo
+        # vecchio (col codice vecchio) continuerebbe a girare per sempre (issue 21).
+        run "restart cockpit-mcp" systemctl restart cockpit-mcp.service
     fi
 else
     note "systemd is not present; start the daemon yourself with: python3 -m daemon.main $CONF"

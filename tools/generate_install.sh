@@ -76,14 +76,15 @@ sed -i "s|^var UPDATE_REPO = .*|var UPDATE_REPO = \"$REPO\";|" "$STAGE/plugin/ve
 # ===== install.sh (testata stabile) =====
 OUT=dist/install.sh
 cat > "$OUT" <<'HEADER'
-#!/bin/bash
+#!/bin/sh
 # cockpit-mcp — pure installer.
 # Downloads the files zip of THIS release from GitHub, installs the plugin into the
 # Cockpit package directory and runs the extracted plugin/install.sh (daemon code,
 # dependencies, config, systemd unit).
 # Per release only the two lines below change; the script is stable.
-#   install:    curl -fsSL <link>/install.sh | sudo bash
-set -euo pipefail
+# POSIX sh: the page's updater spawns `sh <this file>`, and hosts without bash must work.
+#   install:    curl -fsSL <link>/install.sh | sudo sh
+set -eu
 
 MODE=${1:-install}
 VERSION="__VERSION__"
@@ -98,7 +99,7 @@ ZIP_URL="https://github.com/${REPO}/releases/download/v${VERSION}/${ZIP}"
 
 if [ "$(id -u)" -ne 0 ]; then
     echo "ERROR: must be run as root." >&2
-    echo "  Correct usage:  curl -fsSL <url> | sudo bash" >&2
+    echo "  Correct usage:  curl -fsSL <url> | sudo sh" >&2
     exit 1
 fi
 
@@ -131,7 +132,7 @@ done
 # Tutto il resto (daemon code -> /usr/share/cockpit-mcp-daemon, bubblewrap & co,
 # config se assente, unit systemd) lo fa l'installer del plugin stesso, eseguito
 # dalla copia estratta dove daemon/ si trova accanto a lui.
-bash "$WORK/plugin/install.sh"
+sh "$WORK/plugin/install.sh"
 
 echo
 echo "=== cockpit-mcp v${VERSION} installed ==="

@@ -37,7 +37,9 @@ check "zip has the config default"        $([ -f "$WORK/config-DEFAULT.ini" ]; e
 check "zip has no __pycache__"            $(find "$WORK" -name __pycache__ | grep -q .; [ $? -eq 1 ]; echo $?)
 check "staged version.js has VERSION $V"      $(grep -q "^var VERSION = \"$V\";" "$WORK/plugin/version.js"; echo $?)
 check "staged version.js has UPDATE_REPO" $(grep -q '^var UPDATE_REPO = "Rarder44/cockpit-mcp";' "$WORK/plugin/version.js"; echo $?)
-check "the installer runs the plugin installer" $(grep -q 'bash "$WORK/plugin/install.sh"' dist/install.sh; echo $?)
+check "the installer runs the plugin installer" $(grep -q 'sh "$WORK/plugin/install.sh"' dist/install.sh; echo $?)
+check "the installer is POSIX sh (no bash-only flags)" \
+    $(grep -q 'pipefail\|#!/bin/bash' dist/install.sh; [ $? -eq 1 ]; echo $?)
 # from inside the extracted zip the installer must find daemon/ (sibling of plugin/) and copy it
 check "the plugin installer copies the daemon when next to it" \
     $(bash "$WORK/plugin/install.sh" --dry-run 2>&1 | grep -q "install daemon code in /usr/share/cockpit-mcp-daemon"; echo $?)

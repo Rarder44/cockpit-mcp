@@ -64,7 +64,14 @@ function connect() {
     chan.addEventListener("message", function (ev, data) { onLine(data); });
     chan.addEventListener("close", function (ev, opts) {
         setConn(false);
-        showDown(opts && opts.message ? opts.message : "the daemon is not reachable");
+        var why = opts && opts.message ? opts.message : "the daemon is not reachable";
+        // "not-found" is cockpit's raw verdict for a unix socket that does not exist (ENOENT);
+        // on its own it means nothing to the operator (issue 21).
+        if (opts && opts.problem === "not-found") {
+            why = "the socket file does not exist - the daemon is not running "
+                + "(the Daemon log below says why, or press Install)";
+        }
+        showDown(why);
     });
 }
 
@@ -105,9 +112,12 @@ function doInstall() {
     $("install-btn").textContent = "Installing...";
     // superuser "try": run as root if we can, and carry on if we cannot, so the failure is visible
     // in the log instead of silently doing nothing.
-    cockpit.spawn([path], { superuser: "try", err: "message" })
+    // "sh <script>" and not the script itself: exec'ing it directly needs the shebang's bash,
+    // and on a host without bash cockpit reports a bare "not-found" (issue 21).
+    cockpit.spawn(["sh", path], { superuser: "try", err: "message" })
         .then(function (out) { showInstallLog(out, true); retryConnect(); })
-        .catch(function (err) { showInstallLog(err.message, false); });
+        .catch(function (err) { showInstallLog("could not run " + path + ": "
+            + (err.message || err), false); });
 }
 
 function showInstallLog(text, good) {
@@ -271,7 +281,8 @@ function installUpdate() {
     cockpit.spawn(["curl", "-fsSL", update.url, "-o", UPDATE_CACHE])
         .then(function () {
             // superuser "try": gira come root se puo', altrimenti il fallimento resta visibile nel log.
-            return cockpit.spawn(["bash", UPDATE_CACHE], { superuser: "try", err: "message" });
+            // sh e non bash: l'installer e' POSIX e su host senza bash "bash" non esiste (issue 21).
+            return cockpit.spawn(["sh", UPDATE_CACHE], { superuser: "try", err: "message" });
         })
         .then(function (out) {
             console.log("[update] installer output: " + String(out).slice(0, 400));
@@ -287,7 +298,8 @@ function installUpdate() {
             console.warn("[update] install failed:", err);
             checkStatus = { error: "Update failed: " + (err.message || err) };
             renderUpdate();
-            showInstallLog(err.message, false);
+            showInstallLog("update install failed (download or run of " + UPDATE_CACHE
+                + "): " + (err.message || err), false);
         });
 }
 

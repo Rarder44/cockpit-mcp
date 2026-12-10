@@ -102,7 +102,8 @@ async function main() {
     check("it downloaded to the cache file",
           spawns[0][0] === "curl" && spawns[0][2] === "https://example.test/install.sh"
               && spawns[0][spawns[0].length - 1] === "/tmp/cockpit-mcp-update-latest.sh", spawns[0]);
-    check("it ran the cached installer", spawns[1][0] === "bash"
+    // sh, not bash: the installer is POSIX and hosts without bash must update too (issue 21).
+    check("it ran the cached installer with sh", spawns[1][0] === "sh"
           && spawns[1][1] === "/tmp/cockpit-mcp-update-latest.sh", spawns[1]);
     check("the install asks for root, try-style",
           spawnOpts[1] && spawnOpts[1].superuser === "try", spawnOpts[1]);

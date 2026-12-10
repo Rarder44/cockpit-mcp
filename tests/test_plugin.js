@@ -167,6 +167,9 @@ console.log("=== a dead daemon is reported, and offers to fix it");
     fire("close", { problem: "not-found" });
     check("the banner says why", /unreachable/.test(get("banner").innerHTML),
           get("banner").innerHTML);
+    // cockpit's raw "not-found" must not reach the operator as-is (issue 21)
+    check("not-found becomes a sentence about the socket",
+          /socket file does not exist/.test(get("banner").innerHTML), get("banner").innerHTML);
     check("an install button appears", /install-btn/.test(get("banner").innerHTML),
           get("banner").innerHTML);
     check("the connection light goes red", get("conn").className.indexOf("conn-down") >= 0);

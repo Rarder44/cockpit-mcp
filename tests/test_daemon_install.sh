@@ -35,5 +35,29 @@ check "install.sh targets the daemon/ subdirectory" \
 check "install.sh creates the daemon/ subdirectory first" \
     $(echo "$OUT" | grep -q "create $WORK/dest/daemon"; echo $?)
 
+# ===== issue 21: updates must REFRESH the daemon, and RESTART the service =====
+# The plugin directory alone (no sibling daemon/, like the page's Install button) used to say
+# "already installed, leaving it alone": an update then never touched the daemon code, and
+# `systemctl start` never restarted the running one.
+# (checked on the script, not the dry-run output: this machine may not have systemctl)
+check "the unit step restarts instead of starts" \
+    $(grep -q 'systemctl restart cockpit-mcp.service' plugin/install.sh; echo $?)
+check "it no longer runs a no-op start" \
+    $(grep -q 'systemctl start cockpit-mcp.service' plugin/install.sh; [ $? -eq 1 ]; echo $?)
+
+LONELY=$(mktemp -d)
+mkdir -p "$LONELY/plugin" "$WORK/dest2/daemon"
+cp plugin/install.sh "$LONELY/plugin/"
+touch "$WORK/dest2/daemon/main.py"   # a previous install is sitting there
+OUT2=$(DDEST="$WORK/dest2" sh "$LONELY/plugin/install.sh" --dry-run 2>&1)
+check "an existing daemon is refreshed, not left alone" \
+    $(echo "$OUT2" | grep -q "download the daemon from the latest"; echo $?)
+check "the old 'leaving it alone' is gone" \
+    $(echo "$OUT2" | grep -q "already has the daemon code"; [ $? -eq 1 ]; echo $?)
+
+# and the script must be runnable by sh alone (hosts without bash): POSIX syntax check
+sh -n plugin/install.sh
+check "install.sh is valid POSIX sh" $?
+
 echo
 echo "SUMMARY: $passed passed, 0 failed"

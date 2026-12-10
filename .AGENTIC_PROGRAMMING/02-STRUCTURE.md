@@ -43,7 +43,7 @@ Plain scripts, one feature each, fail fast, no framework. See `05-RUN-AND-TEST.m
 | `test_plugin.js` | the page logic against a stubbed `cockpit` and DOM (`node tests/test_plugin.js`) |
 | `test_update.js` | the page's auto-update logic (check, banner, install) against a stubbed spawn — no network, nothing installed (`node tests/test_update.js`) |
 | `test_generate_install.sh` | the release artifacts: zip entries, VERSION/REPO injection, pure installer contents (`bash tests/test_generate_install.sh`) |
-| `test_daemon_install.sh` | install.sh puts the daemon where `-m daemon.main` finds it: a daemon/ subdirectory, not flat (`bash tests/test_daemon_install.sh`) |
+| `test_daemon_install.sh` | install.sh puts the daemon where `-m daemon.main` finds it (daemon/ subdir, not flat), refreshes an existing install instead of skipping it, restarts the service, and is valid POSIX sh (`bash tests/test_daemon_install.sh`) |
 
 ## `plugin/`
 
@@ -56,7 +56,7 @@ The Cockpit page. No build step — copy the directory and it works.
 | `index.html` | The page: mode banner, registrations, approvals, command list, output panel, install log. |
 | `app.js` | One `stream` channel to the daemon's unix socket. Handles pushed events, renders, offers to install when the daemon is down, and checks GitHub releases for updates (`checkUpdate`/`installUpdate`: curl against the releases API, Install runs the release `install.sh` as root). |
 | `style.css` | Plain CSS on top of the Cockpit theme. The mode banner is sticky and never hidden. |
-| `install.sh` | Installs the daemon: package manager detection, dependencies, directories, config, systemd unit, and — when a `daemon/` directory sits next to the package (the release zip does) — copies the daemon code to `/usr/share/cockpit-mcp-daemon`. `--dry-run` for testing. |
+| `install.sh` | Installs the daemon: package manager detection, dependencies, directories, config, systemd unit (written with `systemctl restart`, never a no-op `start`), and the daemon code in `/usr/share/cockpit-mcp-daemon/daemon/` — copied from the sibling `daemon/` when there is one (release zip, source tree), otherwise downloaded from the latest release EVERY time, so updates really refresh the daemon (issue 21). POSIX `sh`, no bash. `--dry-run` for testing. |
 | `icon.svg` | The menu icon referenced by the manifest. |
 
 ## `tools/`
