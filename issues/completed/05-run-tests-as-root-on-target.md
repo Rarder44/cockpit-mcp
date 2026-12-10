@@ -3,7 +3,7 @@
 Status: **done** — the gating item from issue 04 is closed.
 
 ## What was asked
-Connect to the user's machine (container at `192.168.1.240:2222`, user `user`) and run the sandbox
+Connect to the user's machine (container at `192.0.2.10:2222 (address in tools/remote.env)`, user `user`) and run the sandbox
 tests. The first password given was rejected; the correct one worked.
 
 ## Connection

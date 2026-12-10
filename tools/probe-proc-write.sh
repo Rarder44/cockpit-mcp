@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
 # Purpose: find which bwrap option actually stops root from writing through /proc, and check the
 #          other proc write paths. Runs the suite's read-only sandbox in several variants.
-# Params:  HOST, PORT, USER, PASS
+# Params:  HOST, PORT, USER, PASS from tools/remote.env (see tools/remote.env.example)
 # Usage:   tools/probe-proc-write.sh
 # Note:    must run as root: the hole only exists for root, an unprivileged user is stopped by
 #          ordinary file permissions instead.
 set -u
-HOST=192.168.1.240
-PORT=2222
-USER=user
-PASS=pass
+
+# Credentials live in tools/remote.env (gitignored), not in the repo.
+. "$(cd "$(dirname "$0")" && pwd)/remote.env" 2>/dev/null || {
+    echo "tools/remote.env missing: cp tools/remote.env.example tools/remote.env and fill it in" >&2
+    exit 1
+}
 SSHPASS=$(command -v sshpass || echo /tmp/bwrapdl/root/usr/bin/sshpass)
 SSH_OPTS="-p $PORT -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=10"
 rsh() { "$SSHPASS" -p "$PASS" ssh $SSH_OPTS "$USER@$HOST" "$@" 2>&1 | grep -v "Permanently added"; }

@@ -87,8 +87,8 @@ verifies separately. Read the line, not just the count.
 | `tools/probe-capkill-remote.sh` | whether `CAP_KILL` can be dropped while keeping read access |
 | `tools/probe-recipe-remote.sh` | the final read-only argument list, including the conditional punch |
 
-The probe scripts run on the target; their payloads are scp'd. Credentials and the target address are
-hardcoded in `tools/remote-sandbox-test.sh` — that is why the repository is private.
+The probe scripts run on the target; their payloads are scp'd. The target address and credentials
+live in `tools/remote.env` (gitignored; copy `tools/remote.env.example` and fill it in).
 
 ## What to run after which change
 

@@ -131,7 +131,7 @@ that a *well-behaved, trusted* LLM will still fall into:
 
 ### 2.4 Test results — RUN as root on the target (authoritative)
 
-Run with `tools/remote-sandbox-test.sh` against the target container (Alpine, `192.168.1.240:2222`),
+Run with `tools/remote-sandbox-test.sh` against the target container (Alpine, `192.0.2.10:2222 (address in tools/remote.env)`),
 **as root**, which is the only configuration where the read-only tier's results mean anything.
 Final score: **21 PASS, 1 FAIL, 2 SKIP**. The single FAIL is a real finding with a verified fix.
 

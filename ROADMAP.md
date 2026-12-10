@@ -131,5 +131,6 @@ and big-output risks are deferred until they actually break something.
 
 ## Repository
 
-`https://github.com/Rarder44/cockpit-mcp` — **private**, because `tools/` currently hardcodes the
-test container's address and password. Parameterise those before making it public.
+`https://github.com/Rarder44/cockpit-mcp` — public. The remote test scripts take the test
+container's address and password from `tools/remote.env` (gitignored, template in
+`tools/remote.env.example`), so nothing private is in the repo.

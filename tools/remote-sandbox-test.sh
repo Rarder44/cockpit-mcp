@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
 # Purpose: run tools/sandbox-test.sh on a remote host (installs bubblewrap/python3 there first, then
 #          runs the suite as root, because the read-only tier is meant to run as root).
-# Params:  HOST, PORT, USER, PASS, and optionally REMOTE_DIR (defaults shown below)
+# Params:  HOST, PORT, USER, PASS from tools/remote.env (see tools/remote.env.example),
+#          and optionally REMOTE_DIR (default below)
 # Usage:   tools/remote-sandbox-test.sh
-# Note:    credentials are hardcoded for a local test container. Needs sshpass; if it is not in PATH
-#          the script looks for the locally extracted copy under /tmp/bwrapdl/root/usr/bin.
+# Note:    needs sshpass; if it is not in PATH the script looks for the locally extracted copy
+#          under /tmp/bwrapdl/root/usr/bin.
 set -u
 
-HOST=192.168.1.240
-PORT=2222
-USER=user
-PASS=pass
+# Credentials live in tools/remote.env (gitignored), not in the repo.
+. "$(cd "$(dirname "$0")" && pwd)/remote.env" 2>/dev/null || {
+    echo "tools/remote.env missing: cp tools/remote.env.example tools/remote.env and fill it in" >&2
+    exit 1
+}
 REMOTE_DIR=/tmp/sandbox-test
 
 HERE="$(cd "$(dirname "$0")" && pwd)"

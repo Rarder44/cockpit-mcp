@@ -2,15 +2,17 @@
 # Purpose: copy the daemon and its tests to a target host and run them there as root, because the
 #          tier tests only mean something as root (as a normal user file permissions already block
 #          most writes and the checks pass for the wrong reason).
-# Params:  HOST, PORT, USER, PASS; remaining args are test file names (default: all in tests/)
+# Params:  HOST, PORT, USER, PASS from tools/remote.env (see tools/remote.env.example);
+#          remaining args are test file names (default: all in tests/)
 # Usage:   tools/remote-run-tests.sh
 #          tools/remote-run-tests.sh tests/test_sandbox.py
 set -u
 
-HOST=192.168.1.240
-PORT=2222
-USER=user
-PASS=pass
+# Credentials live in tools/remote.env (gitignored), not in the repo.
+. "$(cd "$(dirname "$0")" && pwd)/remote.env" 2>/dev/null || {
+    echo "tools/remote.env missing: cp tools/remote.env.example tools/remote.env and fill it in" >&2
+    exit 1
+}
 REMOTE=/tmp/cockpit-mcp
 
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
