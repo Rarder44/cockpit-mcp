@@ -202,6 +202,13 @@ def serve(ctx, path):
 
     srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     srv.bind(path)
+    # NOTE: the socket would inherit the daemon's umask (022 -> rwxr-xr-x), and connecting to a
+    # unix socket needs WRITE permission on it, so a non-root connecting process gets EACCES -
+    # the page shows that as "[Errno 13] Permission denied". cockpit-podman solves the same
+    # problem with SocketMode=0666 on podman.socket; we create the socket ourselves, so the
+    # equivalent is a chmod here. Trade-off: any local user may connect and approve/reject -
+    # access to the machine is the trust boundary, the same one the Cockpit page itself lives by.
+    os.chmod(path, 0o666)
     srv.listen(8)
     print(f"[control] listening on {path}")
 

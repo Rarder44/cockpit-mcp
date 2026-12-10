@@ -54,6 +54,10 @@ db.record(con, ["journalctl", "-n", "5"], None, "admin", "approval")
 cfg = {"default_tier": "read_only", "default_mode": "auto", "writable_paths": ["/tmp"]}
 srv = control.serve({"cfg": cfg, "con": con}, SOCK)
 check("socket file created", os.path.exists(SOCK))
+# The daemon runs as root but the connecting side may not be: a umask-inherited rwxr-xr-x socket
+# makes connect() fail with EACCES ("[Errno 13] Permission denied" on the page). Issue 19.
+mode = os.stat(SOCK).st_mode
+check("socket is connectable by non-root", mode & 0o006 == 0o006, oct(mode))
 
 print("=== requests")
 r = ask({"cmd": "status"})
