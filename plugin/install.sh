@@ -33,10 +33,14 @@ say()  { echo "  [ok]    $1"; ok=$((ok+1)); }
 fail() { echo "  [FAIL]  $1"; bad=$((bad+1)); }
 note() { echo "  [skip]  $1"; skipped=$((skipped+1)); }
 
-run() {  # run <description> <command...>
+run() {  # run <description> <command...> — on failure the command's output is shown, not hidden
     local desc="$1"; shift
     if [ "$DRY" = 1 ]; then echo "  [dry]   $desc: $*"; ok=$((ok+1)); return 0; fi
-    if "$@" >/dev/null 2>&1; then say "$desc"; else fail "$desc"; fi
+    local out
+    if out=$("$@" 2>&1); then say "$desc"; else
+        fail "$desc"
+        [ -n "$out" ] && echo "$out" | sed 's/^/           | /'
+    fi
 }
 
 if [ "$(id -u)" != 0 ] && [ "$DRY" != 1 ]; then
@@ -89,7 +93,7 @@ echo "--- daemon code"
 #   2. nessun daemon/ locale (pulsante Install della pagina, installazione manuale):
 #      si scarica il daemon dall'ultimo release su GitHub (curl + API + zipfile).
 #   3. --dry-run: si stampa solo cosa farebbe.
-DDEST=/usr/share/cockpit-mcp-daemon
+DDEST=${DDEST:-/usr/share/cockpit-mcp-daemon}
 UPDATE_REPO=Rarder44/cockpit-mcp
 
 fetch_daemon() {  # scarica e installa il daemon dall'ultimo release GitHub
@@ -107,19 +111,21 @@ fetch_daemon() {  # scarica e installa il daemon dall'ultimo release GitHub
     work=$(mktemp -d)
     curl -fsSL "https://github.com/$UPDATE_REPO/releases/download/$zip_name/cockpit-mcp-v$version.zip" -o "$work/d.zip" \
         && python3 -m zipfile -e "$work/d.zip" "$work" \
-        && mkdir -p "$DDEST" \
-        && cp -a "$work/daemon/." "$DDEST/" \
-        && rm -rf "$DDEST/__pycache__" \
-        && say "daemon code from release $zip_name installed in $DDEST" \
+        && mkdir -p "$DDEST/daemon" \
+        && cp -a "$work/daemon/." "$DDEST/daemon/" \
+        && rm -rf "$DDEST/daemon/__pycache__" \
+        && say "daemon code from release $zip_name installed in $DDEST/daemon" \
         || fail "cannot download/install the daemon from release $zip_name"
     rm -rf "$work"
 }
 
 if [ -d "$HERE/../daemon" ]; then
-    run "create $DDEST" mkdir -p "$DDEST"
-    run "install daemon code in $DDEST" cp -a "$HERE/../daemon/." "$DDEST/"
+    # Il unit fa `python3 -m daemon.main` da DDEST: serve la sottocartella daemon/, non i file
+    # copati nudi dentro DDEST (issue 16: cosi' finiva con "No module named 'daemon'").
+    run "create $DDEST/daemon" mkdir -p "$DDEST/daemon"
+    run "install daemon code in $DDEST/daemon" cp -a "$HERE/../daemon/." "$DDEST/daemon/"
     # La cache di byte compiled di un'altra macchina non serve a questa.
-    run "drop stale __pycache__" rm -rf "$DDEST/__pycache__"
+    run "drop stale __pycache__" rm -rf "$DDEST/daemon/__pycache__"
 elif [ -d "$DDEST" ] && [ -f "$DDEST/daemon/main.py" ]; then
     # gia' installato in precedenza (aggiornamento del solo plugin): niente da fare.
     note "$DDEST already has the daemon code, leaving it alone"

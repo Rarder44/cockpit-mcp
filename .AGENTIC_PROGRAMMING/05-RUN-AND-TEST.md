@@ -23,6 +23,7 @@ Drive it by hand:
     node    tests/test_plugin.js
     node    tests/test_update.js            # auto-update banner logic, no network
     bash    tests/test_generate_install.sh  # release artifacts (writes dist/)
+    bash    tests/test_daemon_install.sh    # daemon lands in a daemon/ subdir, importable
 
 Plain scripts, no framework, one feature each, stopping at the first failure. Run only the test for
 what you touched.

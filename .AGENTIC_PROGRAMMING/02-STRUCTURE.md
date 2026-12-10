@@ -42,6 +42,7 @@ Plain scripts, one feature each, fail fast, no framework. See `05-RUN-AND-TEST.m
 | `test_plugin.js` | the page logic against a stubbed `cockpit` and DOM (`node tests/test_plugin.js`) |
 | `test_update.js` | the page's auto-update logic (check, banner, install) against a stubbed spawn — no network, nothing installed (`node tests/test_update.js`) |
 | `test_generate_install.sh` | the release artifacts: zip entries, VERSION/REPO injection, pure installer contents (`bash tests/test_generate_install.sh`) |
+| `test_daemon_install.sh` | install.sh puts the daemon where `-m daemon.main` finds it: a daemon/ subdirectory, not flat (`bash tests/test_daemon_install.sh`) |
 
 ## `plugin/`
 
