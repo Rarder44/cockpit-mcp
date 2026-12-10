@@ -7,9 +7,14 @@ uses for podman.socket) and speaks one JSON object per line: a request in, a res
     {"cmd": "recent", "limit": 50}          newest calls
     {"cmd": "get", "id": 12}                one call, including its output
     {"cmd": "search", "pattern": "journal"} calls whose argv contains the pattern
+    {"cmd": "pending"}                     calls waiting for a human
+    {"cmd": "approve", "id": 12}            run it
+    {"cmd": "reject", "id": 12, "reason": "why"}   refuse it, with an optional reason
+    {"cmd": "watch"}                       then receive one JSON line per event, unprompted
 
-NOTE: approve/reject commands belong to phase 3, when the approval queue exists. This file only
-reads history today, so the page can be built against it before the gate is real.
+`watch` exists so the page does not poll: the daemon pushes "pending" and "resolved" events as they
+happen. cockpit issue #12580 warns that a chatty stream channel can get stuck, so events carry ids
+and the page fetches any body it needs with "get".
 """
 import json
 import os
@@ -17,10 +22,15 @@ import socket
 import sys
 import threading
 
-from . import db
+from . import approval, db
+
+# Page connections subscribed to events. One lock, a set of sockets; that is all the scale needs.
+_WATCH_LOCK = threading.Lock()
+_WATCHERS = set()
+_CTX = {}
 
 
-def handle_line(line, ctx):
+def handle_line(line, ctx, conn=None):
     """Turn one request line into a response line. Never raises."""
     try:
         req = json.loads(line)
@@ -42,10 +52,59 @@ def handle_line(line, ctx):
         if cmd == "search":
             rows = db.search(ctx["con"], str(req.get("pattern", "")), int(req.get("limit", 50)))
             return json.dumps({"ok": True, "calls": [_slim(r) for r in rows]})
+
+        if cmd == "pending":
+            out = []
+            for row_id, parked_at in approval.QUEUE.pending():
+                row = db.get(ctx["con"], row_id)
+                if row:
+                    row["parked_at"] = parked_at
+                    out.append(_slim(row))
+            return json.dumps({"ok": True, "calls": out})
+
+        if cmd in ("approve", "reject"):
+            row_id = int(req.get("id", 0))
+            decision = approval.APPROVED if cmd == "approve" else approval.REJECTED
+            reason = (req.get("reason") or "").strip() or None
+            if cmd == "reject" and reason is None:
+                reason = "the operator did not approve this command"
+            # resolve() reports whether anybody was still waiting; a stale approval is not an error
+            # the page must act on, so the answer just says what happened.
+            waited = approval.QUEUE.resolve(row_id, decision, reason)
+            broadcast({"event": "resolved", "id": row_id, "decision": decision, "reason": reason})
+            return json.dumps({"ok": True, "id": row_id, "decision": decision, "was_waiting": waited})
+
+        if cmd == "watch":
+            if conn is None:
+                return json.dumps({"ok": False, "error": "watch needs a connection"})
+            with _WATCH_LOCK:
+                _WATCHERS.add(conn)
+            return None  # no response: this connection stays open and receives events
     except Exception as e:
         return json.dumps({"ok": False, "error": f"{type(e).__name__}: {e}"})
 
     return json.dumps({"ok": False, "error": f"unknown cmd: {cmd}"})
+
+
+def broadcast(obj):
+    """Send an event to every watching page connection. A dead one is dropped, not raised on."""
+    line = (json.dumps(obj, ensure_ascii=False) + "\n").encode()
+    with _WATCH_LOCK:
+        watchers = list(_WATCHERS)
+    dead = []
+    for w in watchers:
+        try:
+            w.sendall(line)
+        except Exception:
+            dead.append(w)
+    if dead:
+        with _WATCH_LOCK:
+            for w in dead:
+                _WATCHERS.discard(w)
+                try:
+                    w.close()
+                except Exception:
+                    pass  # already gone
 
 
 def _slim(row, full=False):
@@ -62,6 +121,7 @@ def _slim(row, full=False):
 
 def _client(conn, ctx):
     buf = b""
+    watching = False
     try:
         with conn:
             while True:
@@ -71,11 +131,19 @@ def _client(conn, ctx):
                 buf += data
                 while b"\n" in buf:  # one request per line; a partial line waits for more
                     line, buf = buf.split(b"\n", 1)
-                    if line.strip():
-                        reply = handle_line(line.decode("utf-8", "replace"), ctx)
-                        conn.sendall((reply + "\n").encode())
+                    if not line.strip():
+                        continue
+                    reply = handle_line(line.decode("utf-8", "replace"), ctx, conn)
+                    if reply is None:
+                        watching = True  # "watch": stay open, events come from broadcast()
+                        continue
+                    conn.sendall((reply + "\n").encode())
     except Exception as e:
         print(f"[control] client error: {type(e).__name__}: {e}", file=sys.stderr)
+    finally:
+        if watching:
+            with _WATCH_LOCK:
+                _WATCHERS.discard(conn)
 
 
 def serve(ctx, path):
@@ -85,6 +153,9 @@ def serve(ctx, path):
         os.makedirs(d, exist_ok=True)
     if os.path.exists(path):
         os.unlink(path)  # a stale socket from a killed daemon would otherwise refuse to bind
+
+    global _CTX
+    _CTX = ctx
 
     srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     srv.bind(path)

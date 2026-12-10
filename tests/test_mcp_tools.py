@@ -50,8 +50,11 @@ def rpc(method, params=None, msg_id=1, raw=None):
 
 print("=== starting the daemon on an ephemeral database")
 tmp = tempfile.mkdtemp()
+# tier=admin on purpose: this test is about the MCP protocol, not about containment. With the
+# default read_only tier a machine without bubblewrap would refuse every call (correctly) and the
+# protocol checks would fail for the wrong reason.
 cfg = {"http_bind": "127.0.0.1", "http_port": PORT, "command_timeout_sec": 10,
-       "max_output_bytes": 65536, "default_tier": "read_only", "default_mode": "auto"}
+       "max_output_bytes": 65536, "default_tier": "admin", "default_mode": "auto"}
 con = db.connect(os.path.join(tmp, "history.db"))
 check("history database opens", con is not None)
 httpd = mcp_http.serve(cfg, con)
@@ -91,13 +94,16 @@ status, res = rpc("tools/call", {"name": "run_command",
 payload = json.loads(res["result"]["content"][0]["text"]) if res and "result" in res else {}
 check("the call still answers", status == 200 and "result" in (res or {}))
 check("isError is true", res["result"].get("isError") is True)
-check("the message explains it", "not found" in payload.get("output", "").lower(), f"got {payload}")
+# the command runs through the limits wrapper, so a missing binary is reported by sh rather than
+# by python's FileNotFoundError - accept either wording
+low = payload.get("output", "").lower()
+check("the message explains it", "not found" in low or "no such file" in low, f"got {payload}")
 
 print("=== history received what ran")
 rows = db.recent(con, 10)
 check("both calls are recorded", len(rows) == 2, f"got {len(rows)}")
 check("the mode and tier are stored",
-      rows[0]["tier"] == "read_only" and rows[0]["mode"] == "auto")
+      rows[0]["tier"] == cfg["default_tier"] and rows[0]["mode"] == "auto", dict(rows[0]))
 
 print("=== protocol edge cases")
 status, _ = rpc("not/a/method")

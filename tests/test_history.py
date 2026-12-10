@@ -33,7 +33,9 @@ check("database opens and creates the table", con is not None)
 row = db.record(con, ["echo", "hello"], "/tmp", "read_only", "auto", connection="test")
 check("a call is recorded as pending", row > 0, f"got {row}")
 
-res = executor.run(["echo", "hello"], cwd="/tmp", timeout=5)
+# tier=admin on purpose: this test is about the history, not about containment, and a machine
+# without bubblewrap would otherwise refuse the command and fail for the wrong reason.
+res = executor.run(["echo", "hello"], cwd="/tmp", timeout=5, tier="admin")
 check("the command ran", res.exit_code == 0 and "hello" in res.output, f"got {res.exit_code}")
 
 db.finish(con, row, res.exit_code, res.output, res.duration_ms, 65536, approval="approved")

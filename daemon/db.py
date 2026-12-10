@@ -15,6 +15,10 @@ import time
 
 _LOCK = threading.Lock()
 
+# One database per process, reached from anywhere (the approval queue, the control socket) without
+# threading a connection through every layer. Set by connect().
+CON = None
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS calls (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -55,6 +59,8 @@ def connect(path):
         con.row_factory = sqlite3.Row
         con.executescript(SCHEMA)
         con.commit()
+        global CON
+        CON = con
         return con
     except Exception as e:
         print(f"[db] cannot open {path}: {e}", file=sys.stderr)

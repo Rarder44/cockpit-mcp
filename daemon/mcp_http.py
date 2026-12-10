@@ -10,7 +10,7 @@ working. If it sends nothing we answer with our own.
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import db, executor
+from . import approval, db, executor
 
 PROTOCOL_VERSION = "2025-06-18"
 SERVER_INFO = {"name": "cockpit-mcp", "title": "Cockpit MCP", "version": "0.1.0"}
@@ -143,12 +143,26 @@ class Handler(BaseHTTPRequestHandler):
             self._rpc_error(-32603, "cannot record the call in the history", msg_id)
             return
 
-        # PHASE 3 replaces this with the approval queue. For now the mode is recorded and nothing
-        # gates execution, which is why default_mode has no effect yet.
+        tier = ctx["cfg"]["default_tier"]
+        mode = ctx["cfg"]["default_mode"]
+        db.set_approval(ctx["con"], row_id, "pending")
+
+        # In approval mode nothing runs until the page answers. A rejection is a tool RESULT, not a
+        # protocol error, so the model sees the operator's reason instead of a broken call.
+        decision, reason = approval.decide(ctx, row_id, argv, cwd, tier, mode)
+        if decision in (approval.REJECTED, approval.TIMEOUT):
+            what = ("the operator did not approve this command" if decision == approval.REJECTED
+                    else "not approved: nobody answered in time")
+            text = f"{what}. Reason given: {reason}" if reason else what
+            db.finish(ctx["con"], row_id, 77, text, 0, ctx["cfg"]["max_output_bytes"],
+                      approval=decision, reason=reason)
+            self._rpc(200, {"content": [{"type": "text", "text": json.dumps(
+                {"call_id": row_id, "decision": decision, "output": text}, ensure_ascii=False)}],
+                "isError": True}, msg_id)
+            return
+
         res = executor.run(argv, cwd=cwd, timeout=ctx["cfg"]["command_timeout_sec"],
-                           tier=ctx["cfg"]["default_tier"], cfg=ctx["cfg"],
-                           uid=ctx["cfg"].get("user_uid"))
-        decision = "auto" if ctx["cfg"]["default_mode"] == "auto" else "approved"
+                           tier=tier, cfg=ctx["cfg"], uid=ctx["cfg"].get("user_uid"))
         db.finish(ctx["con"], row_id, res.exit_code, res.output, res.duration_ms,
                   ctx["cfg"]["max_output_bytes"], approval=decision)
 
@@ -157,6 +171,7 @@ class Handler(BaseHTTPRequestHandler):
             "duration_ms": res.duration_ms,
             "output": res.output,
             "call_id": row_id,
+            "tier": tier,
         }
         # isError is part of the tool result contract: a failed command is a result, not a protocol
         # error, so the model sees the message instead of the call blowing up.
