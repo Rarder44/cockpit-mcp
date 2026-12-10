@@ -52,6 +52,20 @@ def load(path=None):
     cfg["default_mode"] = get("tiers", "default_mode", str, MODES)
     cfg["writable_paths"] = get("tiers", "writable_paths", str).split(",")
 
+    # the sandbox section is new in phase 2, so tolerate a config.ini written before it existed
+    if cp.has_section("sandbox"):
+        cfg["bwrap_path"] = get("sandbox", "bwrap_path", str)
+        cfg["drop_caps"] = get("sandbox", "drop_caps", lambda v: v.lower() in ("true", "1", "yes"))
+        cfg["unshare_net"] = get("sandbox", "unshare_net", lambda v: v.lower() in ("true", "1", "yes"))
+        cfg["user_uid"] = get("sandbox", "user_uid", int)
+        cfg["user_home"] = get("sandbox", "user_home", str)
+    else:
+        cfg["bwrap_path"] = "bwrap"
+        cfg["drop_caps"] = True
+        cfg["unshare_net"] = False
+        cfg["user_uid"] = None
+        cfg["user_home"] = None
+
     for k, v in cfg.items():
         if v is None:
             return None

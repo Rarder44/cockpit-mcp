@@ -1,0 +1,125 @@
+"""Turn a tier into the argv that actually contains the command.
+
+The argument list here is not guesswork: every option was measured on a real host, and two of them
+exist because a plausible alternative was proven unsafe. See ANALYSIS-sandbox-and-transport.md
+§2.4. In short:
+
+  --ro-bind / /          the host's own root, read-only. Writes fail with EROFS from the kernel.
+  --ro-bind /proc /proc  NOT a fresh --proc: a fresh procfs lets root write /proc/sys on the real
+                         host. The ro bind still shows every host process, so the view stays exact.
+  --dev /dev             minimal /dev, so there is no block device to write raw to.
+  --tmpfs /tmp           the writable exception.
+  --tmpfs /run/dbus      hides the system bus. Required because a read-only mount does NOT stop
+                         connect() on a unix socket - measured. Must be conditional: bwrap aborts
+                         the whole sandbox if the mountpoint does not exist.
+
+Nothing here classifies commands. Containment comes from the mount view, not from judging what the
+model asked for, because a shell is Turing-complete and no allowlist survives `less !sh`.
+"""
+import os
+import shlex
+import shutil
+import sys
+
+# Live interfaces rather than files. A read-only mount has been shown not to stop unix socket
+# connect(), so the system bus has to be hidden, not merely made read-only.
+HIDE_SOCKETS = ("/run/dbus",)
+
+# The capability that lets root signal any process. Dropping it costs nothing: reads need
+# CAP_DAC_READ_SEARCH, which stays. Measured in issue 07.
+DROP_CAPS = ("cap_kill",)
+
+
+class SandboxError(Exception):
+    """The tier cannot be honoured. The caller turns this into a failed Result, not a crash."""
+
+
+def _punches():
+    """--tmpfs arguments for the socket paths that exist.
+
+    bwrap can only mount over an existing directory: asking for a punch on a path that is not there
+    aborts the whole sandbox with "Can't create file ...: Read-only file system".
+    """
+    out = []
+    for p in list(HIDE_SOCKETS) + [f"/run/user/{os.geteuid()}"]:
+        if os.path.isdir(p):
+            out += ["--tmpfs", p]
+    return out
+
+
+def _limits_prefix(cfg):
+    """Shell prefix applying rlimits, ending in `exec "$@"` so argv is never interpreted.
+
+    There is no systemd-run on Alpine, so limits go through a shell that only sets rlimits and then
+    execs. The model's argv arrives as positional parameters and is passed through verbatim.
+    """
+    parts = []
+    t = int(cfg.get("command_timeout_sec", 30))
+    if t > 0:
+        parts.append(f"ulimit -t {t} 2>/dev/null")
+    if cfg.get("max_processes"):
+        parts.append(f"ulimit -u {int(cfg['max_processes'])} 2>/dev/null")
+    return ("; ".join(parts) + "; " if parts else "") + 'exec "$@"'
+
+
+def build(argv, tier, cfg, uid=None):
+    """Return the argv to execute for this tier.
+
+    Raises SandboxError if the tier is unknown or the containment it needs is missing. It never
+    returns something weaker than asked for: without bubblewrap the read-only tier fails instead of
+    quietly running the command bare.
+    """
+    if not argv:
+        raise SandboxError("empty argv")
+
+    limits = ["/bin/sh", "-c", _limits_prefix(cfg), "sh"]
+
+    if tier == "admin":
+        # no containment by definition; the operator has decided to trust it
+        return limits + list(argv)
+
+    bwrap = shutil.which("bwrap") or shutil.which(cfg.get("bwrap_path", "bwrap"))
+    if bwrap is None:
+        raise SandboxError(
+            "bubblewrap is not installed, so the read_only and user tiers cannot be enforced. "
+            "Install bubblewrap, or choose the admin tier knowingly.")
+
+    base = [bwrap,
+            "--ro-bind", "/", "/",
+            "--ro-bind", "/proc", "/proc",
+            "--dev", "/dev",
+            "--tmpfs", "/tmp"]
+    # extra writable paths the operator declared; /tmp is already covered above
+    for p in cfg.get("writable_paths", []):
+        p = p.strip()
+        if p and p != "/tmp" and os.path.isdir(p):
+            base += ["--bind", p, p]
+    if cfg.get("unshare_net"):
+        base.append("--unshare-net")
+
+    if tier == "read_only":
+        base += _punches()
+        capsh = shutil.which("capsh") if cfg.get("drop_caps", True) else None
+        if capsh is None:
+            if cfg.get("drop_caps", True):
+                # contain on the filesystem alone and say so, rather than pretending
+                print("[sandbox] capsh not installed, CAP_KILL is NOT dropped", file=sys.stderr)
+            return base + limits + list(argv)
+        # capsh goes INSIDE the sandbox. It wants `-- -c "cmd"`: putting a shell after `--` makes it
+        # exec that shell as a script and fail with "cannot execute binary file".
+        inner = shlex.join(limits + list(argv))
+        return base + [capsh, "--drop=" + ",".join(DROP_CAPS), "--", "-c", inner]
+
+    if tier == "user":
+        home = cfg.get("user_home")
+        if home and os.path.isdir(home):
+            base += ["--bind", home, home]
+        if uid is None:
+            raise SandboxError("the user tier needs a uid to run as")
+        setpriv = shutil.which("setpriv")
+        if setpriv is None:
+            raise SandboxError("setpriv is not installed, cannot switch to the user tier")
+        return [setpriv, f"--reuid={uid}", f"--regid={uid}", "--clear-groups",
+                *base, *limits, *argv]
+
+    raise SandboxError(f"unknown tier: {tier}")

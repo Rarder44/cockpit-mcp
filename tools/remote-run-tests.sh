@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Purpose: copy the daemon and its tests to a target host and run them there as root, because the
+#          tier tests only mean something as root (as a normal user file permissions already block
+#          most writes and the checks pass for the wrong reason).
+# Params:  HOST, PORT, USER, PASS; remaining args are test file names (default: all in tests/)
+# Usage:   tools/remote-run-tests.sh
+#          tools/remote-run-tests.sh tests/test_sandbox.py
+set -u
+
+HOST=192.168.1.240
+PORT=2222
+USER=user
+PASS=pass
+REMOTE=/tmp/cockpit-mcp
+
+HERE="$(cd "$(dirname "$0")/.." && pwd)"
+SSHPASS=$(command -v sshpass || echo /tmp/bwrapdl/root/usr/bin/sshpass)
+SSH_OPTS="-p $PORT -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=10"
+SCP_OPTS="-P $PORT -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
+
+[ -x "$SSHPASS" ] || { echo "sshpass not found"; exit 1; }
+rsh() { "$SSHPASS" -p "$PASS" ssh $SSH_OPTS "$USER@$HOST" "$@" 2>&1 | grep -v "Permanently added"; }
+
+TESTS=("$@")
+[ ${#TESTS[@]} -gt 0 ] || TESTS=($(cd "$HERE" && ls tests/test_*.py))
+
+echo "=== syncing daemon/, tests/ and config-DEFAULT.ini to $HOST"
+rsh "rm -rf $REMOTE && mkdir -p $REMOTE" >/dev/null
+"$SSHPASS" -p "$PASS" scp -rq $SCP_OPTS "$HERE/daemon" "$HERE/tests" \
+    "$HERE/config-DEFAULT.ini" "$USER@$HOST:$REMOTE/" 2>&1 | grep -v "Permanently added"
+rsh "ls $REMOTE"
+
+echo
+echo "=== running as root: ${TESTS[*]}"
+rsh "cd $REMOTE && echo '$PASS' | sudo -S -p '' bash -c '
+  # the tiers need bubblewrap; capsh for the CAP_KILL drop; setpriv for the user tier
+  command -v bwrap   >/dev/null || apk add --no-cache bubblewrap    >/dev/null 2>&1
+  command -v capsh   >/dev/null || apk add --no-cache libcap-utils  >/dev/null 2>&1
+  command -v setpriv >/dev/null || apk add --no-cache util-linux    >/dev/null 2>&1
+  python3 -c \"import sys; print(\\\"  python \\\" + sys.version.split()[0])\"
+  fail=0
+  for t in ${TESTS[*]}; do
+    echo
+    echo \"---------------- \$t\"
+    python3 \"\$t\" || fail=1
+  done
+  echo
+  if [ \$fail = 0 ]; then echo \"OVERALL: all tests passed\"; else echo \"OVERALL: at least one test FAILED\"; fi
+  exit \$fail
+'"
+echo "exit=$?"

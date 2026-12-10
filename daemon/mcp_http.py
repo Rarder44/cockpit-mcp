@@ -145,7 +145,9 @@ class Handler(BaseHTTPRequestHandler):
 
         # PHASE 3 replaces this with the approval queue. For now the mode is recorded and nothing
         # gates execution, which is why default_mode has no effect yet.
-        res = executor.run(argv, cwd=cwd, timeout=ctx["cfg"]["command_timeout_sec"])
+        res = executor.run(argv, cwd=cwd, timeout=ctx["cfg"]["command_timeout_sec"],
+                           tier=ctx["cfg"]["default_tier"], cfg=ctx["cfg"],
+                           uid=ctx["cfg"].get("user_uid"))
         decision = "auto" if ctx["cfg"]["default_mode"] == "auto" else "approved"
         db.finish(ctx["con"], row_id, res.exit_code, res.output, res.duration_ms,
                   ctx["cfg"]["max_output_bytes"], approval=decision)

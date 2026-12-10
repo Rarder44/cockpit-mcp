@@ -1,10 +1,13 @@
 """Run a command and return its outcome as data.
 
-PHASE 1: the command runs directly, unsandboxed. Phase 2 wraps it in the bwrap sandbox and applies
-the tier. The signature already carries the tier so phase 2 does not change the callers.
+The tier decides how the command is contained (see sandbox.py). A tier that cannot be honoured is a
+failed Result, never a silently weaker execution.
 """
 import subprocess
+import sys
 import time
+
+from . import sandbox
 
 
 class Result:
@@ -16,10 +19,19 @@ class Result:
         self.duration_ms = duration_ms
 
 
-def run(argv, cwd=None, timeout=30, tier="read_only"):
-    """Run argv in cwd. Never raises: a failure comes back as a Result with a non-zero exit code."""
+def run(argv, cwd=None, timeout=30, tier="read_only", cfg=None, uid=None):
+    """Run argv in cwd under the given tier. Never raises: a failure comes back as a Result with a
+    non-zero exit code."""
     if not argv or not isinstance(argv, list):
         return Result(-1, f"argv must be a non-empty list, got {argv!r}", 0)
+
+    cfg = cfg or {}
+    try:
+        argv = sandbox.build(argv, tier, cfg, uid=uid)
+    except sandbox.SandboxError as e:
+        # the tier could not be enforced. Refusing is safer than running it unprotected.
+        print(f"[executor] tier {tier} refused: {e}", file=sys.stderr)
+        return Result(78, f"tier '{tier}' cannot be enforced: {e}", 0)
 
     started = time.monotonic()
     try:
