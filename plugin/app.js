@@ -13,6 +13,14 @@
 // #12358) and cannot read the daemon's config.ini. Must match [daemon] socket_path.
 var SOCKET = "/run/cockpit-mcp/daemon.sock";
 
+// Where install.sh might be. The page cannot ask the host where the plugin was installed, so it
+// probes the documented package directories and uses the first hit. cockpit.spawn needs an absolute
+// path, which is exactly what #12358 is about.
+var INSTALL_CANDIDATES = [
+    "/usr/share/cockpit/cockpit-mcp/install.sh",
+    "/usr/local/share/cockpit/cockpit-mcp/install.sh",
+];
+
 var chan = null;
 var calls = [];          // newest first
 var pending = {};        // id -> call, the ones waiting for a human
@@ -37,11 +45,62 @@ function connect() {
     chan.addEventListener("message", function (ev, data) { onLine(data); });
     chan.addEventListener("close", function (ev, opts) {
         setConn(false);
-        // The daemon may simply not be installed yet. Phase 6 turns this into a real installer;
-        // for now say what is wrong instead of showing an empty page.
-        $("banner").className = "banner banner-down";
-        $("banner").textContent = "Daemon unreachable on " + SOCKET + " - is cockpit-mcp installed?";
+        showDown(opts && opts.message ? opts.message : "the daemon is not reachable");
     });
+}
+
+// The daemon may simply not be installed. Say what is wrong and offer to fix it, rather than
+// showing an empty page and making the operator guess.
+function showDown(why) {
+    $("banner").className = "banner banner-down";
+    $("banner").innerHTML = esc("Daemon unreachable on " + SOCKET + " - " + why)
+        + ' <button id="install-btn" class="pf-button pf-button--primary">Install the daemon</button>';
+    $("install-btn").addEventListener("click", function () { doInstall(); });
+    findInstaller();
+}
+
+// Probe the known locations. Reading is harmless; the install only happens when the operator
+// presses the button, because installing a root service must never be silent.
+function findInstaller() {
+    var candidates = INSTALL_CANDIDATES.slice();
+    if (cockpit && cockpit.user) {
+        try { cockpit.user().then(function (u) {
+            if (u && u.home) candidates.push(u.home + "/.local/share/cockpit/cockpit-mcp/install.sh");
+        }); } catch (e) { /* not fatal: we just may not find a user-local install */ }
+    }
+    candidates.forEach(function (path) {
+        try {
+            cockpit.file(path).read().then(function () {
+                $("install-btn").setAttribute("data-path", path);
+                $("install-btn").title = path;
+            }, function () { /* this location does not exist, try the next */ });
+        } catch (e) { /* same */ }
+    });
+}
+
+function doInstall() {
+    var path = $("install-btn").getAttribute("data-path");
+    if (!path) { $("banner").innerHTML += " <em>(installer not found; install the plugin "
+        + "directory first)</em>"; return; }
+    $("install-btn").disabled = true;
+    $("install-btn").textContent = "Installing...";
+    // superuser "try": run as root if we can, and carry on if we cannot, so the failure is visible
+    // in the log instead of silently doing nothing.
+    cockpit.spawn([path], { superuser: "try", err: "message" })
+        .then(function (out) { showInstallLog(out, true); retryConnect(); })
+        .catch(function (err) { showInstallLog(err.message, false); });
+}
+
+function showInstallLog(text, good) {
+    var box = $("install-log");
+    box.hidden = false;
+    box.className = "install-log " + (good ? "install-log-ok" : "install-log-bad");
+    box.textContent = text;
+}
+
+function retryConnect() {
+    // give systemd a moment to bring the socket up, then try again
+    setTimeout(function () { if (chan) chan.close(); connect(); }, 1500);
 }
 
 function setConn(up) {
@@ -174,6 +233,7 @@ function attachEvents() {
     $("refresh").addEventListener("click", load);
     $("search").addEventListener("input", function (e) { filter = e.target.value.toLowerCase(); render(); });
     $("detail-close").addEventListener("click", function () { $("detail").hidden = true; openId = null; });
+
 
     // Buttons are re-created on every render, so the handlers live on the container.
     $("approval-list").addEventListener("click", function (e) {

@@ -145,11 +145,23 @@ fire("message", JSON.stringify({ ok: true, connections: [
 check("both clients are listed", get("conn-list").innerHTML.indexOf("auditor") >= 0);
 check("no token is rendered in the list", get("conn-list").innerHTML.indexOf("abc123") < 0);
 
-console.log("=== a dead daemon is reported, not a blank page");
+console.log("=== a dead daemon is reported, and offers to fix it");
     fire("close", { problem: "not-found" });
-    check("the banner explains it", /is cockpit-mcp installed/.test(get("banner").textContent),
-          get("banner").textContent);
+    check("the banner says why", /unreachable/.test(get("banner").innerHTML),
+          get("banner").innerHTML);
+    check("an install button appears", /install-btn/.test(get("banner").innerHTML),
+          get("banner").innerHTML);
     check("the connection light goes red", get("conn").className.indexOf("conn-down") >= 0);
+
+    console.log("=== installing is offered, never done silently");
+    var btn = get("install-btn");
+    check("the button has a click handler", (btn.listeners.click || []).length === 1, btn.listeners);
+    // pressing it with no known path must say so instead of running anything
+    sent.length = 0;
+    btn.getAttribute = function () { return null; };
+    (btn.listeners.click || []).forEach(function (f) { f({}); });
+    check("with no installer path nothing is spawned",
+          /installer not found/.test(get("banner").innerHTML), get("banner").innerHTML);
 
     console.log("\nSUMMARY: " + passed + " passed, " + failed + " failed");
     process.exit(0);

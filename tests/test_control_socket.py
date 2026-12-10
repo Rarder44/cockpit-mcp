@@ -80,6 +80,16 @@ check("a bad id is reported", not r["ok"], r)
 r = ask({"cmd": "get", "id": 99999})
 check("a missing id returns null", r["ok"] and r["call"] is None, r)
 
+print("=== a second daemon must not steal the socket from the first")
+# Unlinking the socket blindly would let a second instance take the path away from a running one,
+# leaving the running daemon deaf. serve() has to refuse instead.
+try:
+    control.serve({"cfg": cfg, "con": con}, SOCK)
+    check("a second daemon is refused", False, "it started anyway and took the socket")
+except OSError as e:
+    check("a second daemon is refused", "already listening" in str(e), str(e))
+check("the first daemon still has its socket", os.path.exists(SOCK))
+
 srv.close()
 print(f"\nSUMMARY: {passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

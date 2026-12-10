@@ -183,7 +183,19 @@ def serve(ctx, path):
     if d and not os.path.isdir(d):
         os.makedirs(d, exist_ok=True)
     if os.path.exists(path):
-        os.unlink(path)  # a stale socket from a killed daemon would otherwise refuse to bind
+        # A socket file left behind by a killed daemon is safe to remove. A socket that ANSWERS is
+        # not: unlinking it would let a second daemon steal the path from the first and leave the
+        # running one deaf. So ask first.
+        probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        probe.settimeout(1)
+        try:
+            probe.connect(path)
+            probe.close()
+            raise OSError(f"another cockpit-mcp daemon is already listening on {path}")
+        except (ConnectionRefusedError, socket.timeout, OSError) as e:
+            if isinstance(e, OSError) and "already listening" in str(e):
+                raise
+            os.unlink(path)  # stale, nothing is behind it
 
     global _CTX
     _CTX = ctx
