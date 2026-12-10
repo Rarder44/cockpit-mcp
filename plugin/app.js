@@ -33,7 +33,8 @@ var UPDATE_CHECK_TIMEOUT = 15000;  // ms: oltre questo il check e' "appeso", non
 var calls = [];          // newest first
 var pending = {};        // id -> call, the ones waiting for a human
 var reasonFor = {};      // id -> the text typed in the reason box
-var openId = null;       // which call's output is shown
+var detailData = {};     // id -> the full call (output included), fetched on first expand
+var expanded = {};       // id -> true when its expanded card is open
 var filter = "";
 var conns = [];          // registered MCP clients (never their tokens)
 
@@ -80,7 +81,7 @@ function connect() {
 function showDown(why) {
     $("banner").className = "banner banner-down";
     $("banner").innerHTML = esc("Daemon unreachable on " + SOCKET + " - " + why)
-        + ' <button id="install-btn" class="pf-button pf-button--primary">Install the daemon</button>';
+        + ' <button id="install-btn" class="btn btn-primary">Install the daemon</button>';
     $("install-btn").addEventListener("click", function () { doInstall(); });
     findInstaller();
 }
@@ -133,8 +134,8 @@ function retryConnect() {
 }
 
 function setConn(up) {
-    $("conn").className = "conn " + (up ? "conn-up" : "conn-down");
-    $("conn").textContent = up ? "connected" : "disconnected";
+    $("conn").className = "dot " + (up ? "dot-up" : "dot-down");
+    $("conn").title = up ? "connected" : "disconnected";
 }
 
 function send(obj) {
@@ -157,10 +158,10 @@ function renderConns() {
     conns.forEach(function (c) {
         html += '<div class="connrow">'
              +  '<span class="connrow-name">' + esc(c.name) + "</span>"
-             +  '<span class="row-tier">' + esc(c.tier) + "</span>"
-             +  '<span class="row-dec ' + (c.mode === "auto" ? "auto" : "approved") + '">'
+             +  '<span class="chip chip-tier">' + esc(c.tier) + "</span>"
+             +  '<span class="chip ' + (c.mode === "auto" ? "chip-warn" : "chip-ok") + '">'
              +    esc(c.mode) + "</span>"
-             +  '<button class="pf-button pf-button--danger" data-act="revoke" data-id="'
+             +  '<button class="btn" data-act="revoke" data-id="'
              +    esc(c.id) + '">Revoke</button>'
              +  "</div>";
     });
@@ -206,8 +207,8 @@ function renderUpdate() {
     box.hidden = false;
     box.innerHTML = '<span><b>New version ' + esc(update.latest) + " available</b>"
         + ' <span class="muted">(installed: ' + esc(update.installed) + ")</span></span>"
-        + ' <button id="btn-install-update" class="pf-button pf-button--primary">Install</button>'
-        + ' <button id="btn-dismiss-update" class="pf-button pf-button--secondary">Later</button>';
+        + ' <button id="btn-install-update" class="btn btn-primary">Install</button>'
+        + ' <button id="btn-dismiss-update" class="btn btn-ghost">Later</button>';
 }
 
 function checkUpdate() {
@@ -319,7 +320,7 @@ function onLine(text) {
         else if (msg.calls) { calls = msg.calls; render(); }
         else if (msg.connections) { conns = msg.connections; renderConns(); }
         else if (msg.token) showToken(msg);
-        else if (msg.call) showDetail(msg.call);
+        else if (msg.call && msg.call) { detailData[msg.call.id] = msg.call; render(); }
         else if (msg.tier !== undefined || msg.mode !== undefined) showBanner(msg);
     }
 }
@@ -335,51 +336,141 @@ function showBanner(msg) {
 }
 
 // ===== Rendering =====
+//
+// The table shows the OLDEST call first and keeps the view pinned to the bottom: the newest
+// command appears where the eye already is, and scrolling up is the whole history. A row
+// expands into a card with the complete command and its output (fetched on first expand).
+// Same shape for the approvals below: type chips on the left, accept/refuse on the right.
 
-function render() {
-    var n = Object.keys(pending).length;
-    $("approvals").hidden = n === 0;
+function statusChips(c) {
     var html = "";
-    Object.keys(pending).forEach(function (id) {
-        var c = pending[id];
-        html += '<div class="approval">'
-             +   '<div class="approval-cmd"><code>' + esc((c.argv || []).join(" ")) + "</code></div>"
-             +   '<div class="approval-meta">tier ' + esc(c.tier) + " · id " + esc(c.id) + "</div>"
-             +   '<textarea class="reason" data-id="' + esc(c.id) + '" rows="2"'
-             +     ' placeholder="Reason for refusing (optional, sent back to the model)"></textarea>'
-             +   '<div class="approval-buttons">'
-             +     '<button class="pf-button pf-button--primary" data-act="approve" data-id="' + esc(c.id) + '">Approve</button>'
-             +     '<button class="pf-button pf-button--danger" data-act="reject" data-id="' + esc(c.id) + '">Reject</button>'
-             +   "</div>"
-             + "</div>";
-    });
-    $("approval-list").innerHTML = html;
-
-    var rows = calls.filter(function (c) {
-        if (!filter) return true;
-        return (c.argv || []).join(" ").toLowerCase().indexOf(filter) >= 0;
-    });
-    if (rows.length === 0) { $("calls").innerHTML = '<p class="empty">No commands recorded yet.</p>'; return; }
-    var body = "";
-    rows.forEach(function (c) {
-        body += '<div class="row" data-id="' + esc(c.id) + '">'
-             +  '<span class="row-id">#' + esc(c.id) + "</span>"
-             +  '<code class="row-cmd">' + esc((c.argv || []).join(" ")) + "</code>"
-             +  '<span class="row-tier">' + esc(c.tier) + "</span>"
-             +  '<span class="row-dec ' + esc(c.approval) + '">' + esc(c.approval) + "</span>"
-             +  '<span class="row-rc">' + esc(c.exit_code) + "</span>"
-             +  '<span class="row-size">' + esc(c.output_bytes) + " B"
-             +    (c.truncated ? " (truncated)" : "") + "</span>"
-             +  "</div>";
-    });
-    $("calls").innerHTML = body;
+    if (c.exit_code === null || c.exit_code === undefined) html += '<span class="chip chip-warn">no result</span>';
+    else if (c.exit_code === 0) html += '<span class="chip chip-ok">exit 0</span>';
+    else html += '<span class="chip chip-bad">exit ' + esc(c.exit_code) + "</span>";
+    if (c.approval === "rejected") html += '<span class="chip chip-bad">rejected</span>';
+    else if (c.mode === "auto") html += '<span class="chip">auto</span>';
+    return html;
 }
 
-function showDetail(call) {
-    openId = call.id;
-    $("detail").hidden = false;
-    $("detail-title").textContent = "Output of #" + call.id + " — " + (call.argv || []).join(" ");
-    $("detail-body").textContent = call.output == null ? "" : call.output;
+// The expanded card of one history row: full command, then the output once it has arrived.
+function expCard(c) {
+    var d = detailData[c.id];
+    var html = '<div class="exp-card">'
+        + '<div class="head"><span class="label">command #' + esc(c.id) + "</span>"
+        +   '<button class="copy" data-act="copy" data-target="cmd-' + esc(c.id) + '">copy command</button></div>'
+        + '<pre id="cmd-' + esc(c.id) + '">' + esc((c.argv || []).join(" ")) + "</pre>";
+    if (d) {
+        html += '<div class="head"><span class="label">output'
+             +  (d.truncated ? " (truncated)" : "") + "</span>"
+             +  '<button class="copy" data-act="copy" data-target="out-' + esc(c.id) + '">copy output</button></div>'
+             +  '<pre id="out-' + esc(c.id) + '">' + esc(d.output == null ? "" : d.output) + "</pre>";
+    } else {
+        html += '<p class="empty">output loading\u2026</p>';
+    }
+    return html + "</div>";
+}
+
+function renderCalls() {
+    // daemon sends newest first; the table is oldest first, newest pinned at the bottom.
+    var ordered = calls.slice().reverse();
+    if (filter) {
+        ordered = ordered.filter(function (c) {
+            return (c.argv || []).join(" ").toLowerCase().indexOf(filter) >= 0;
+        });
+    }
+    var wrap = $("calls-scroll");
+    var atBottom = wrap.dataset.atBottom !== "0";   // remember before the DOM changes
+    var html = "";
+    ordered.forEach(function (c, i) {
+        var cmd = (c.argv || []).join(" ");
+        html += '<div class="row ' + (i % 2 ? "odd" : "even") + '" data-id="' + esc(c.id) + '">'
+             +  '<span class="col-exp"><button class="exp" data-act="expand" data-id="' + esc(c.id)
+             +    '" title="Expand">' + (expanded[c.id] ? "\u25be" : "\u25b8") + "</button></span>"
+             +  '<span class="col-cmd"><code class="cmd" title="' + esc(cmd) + '">' + esc(cmd) + "</code>"
+             +    '<span class="meta">#' + esc(c.id) + " · " + esc(c.connection || "") + " · " + esc(c.tier) + "</span></span>"
+             +  '<span class="col-status">' + statusChips(c) + "</span>"
+             +  '<span class="col-act"><button class="del" data-act="delete" data-id="' + esc(c.id)
+             +    '" title="Delete from the history">\ud83d\udd91</button></span>'
+             +  "</div>";
+        if (expanded[c.id]) html += expCard(c);
+    });
+    if (!ordered.length) html = '<p class="empty">No commands recorded yet.</p>';
+    $("calls-count").textContent = calls.length ? calls.length + " recorded" : "";
+    $("calls").innerHTML = html;
+    // stay pinned to the newest unless the operator scrolled up to read the history.
+    if (atBottom) wrap.scrollTop = wrap.scrollHeight;
+}
+
+function renderApprovals() {
+    var ids = Object.keys(pending);
+    $("approvals").hidden = ids.length === 0;
+    var html = "";
+    ids.forEach(function (id, i) {
+        var c = pending[id];
+        var cmd = (c.argv || []).join(" ");
+        html += '<div class="row ' + (i % 2 ? "odd" : "even") + '" data-id="' + esc(id) + '">'
+             +  '<span class="col-exp"><button class="exp" data-act="expand" data-id="' + esc(id)
+             +    '" title="Expand">' + (expanded[id] ? "\u25be" : "\u25b8") + "</button></span>"
+             +  '<span class="col-cmd">'
+             +    '<span class="chip chip-tier">' + esc(c.tier) + "</span> "
+             +    '<span class="chip ' + (c.mode === "auto" ? "chip-warn" : "") + '">' + esc(c.mode) + "</span> "
+             +    '<code class="cmd" title="' + esc(cmd) + '">' + esc(cmd) + "</code></span>"
+             +  '<span class="col-status"><span class="chip chip-warn">waiting</span></span>'
+             +  '<span class="col-act appr-actions">'
+             +    '<button class="appr-ok" data-act="approve" data-id="' + esc(id) + '" title="Approve">\u2713</button>'
+             +    '<button class="appr-no" data-act="reject" data-id="' + esc(id) + '" title="Reject">\u2715</button>'
+             +  "</span>"
+             +  "</div>";
+        if (expanded[id]) {
+            html += '<div class="exp-card">'
+                 +  '<div class="head"><span class="label">command #' + esc(id) + "</span>"
+                 +    '<button class="copy" data-act="copy" data-target="acmd-' + esc(id) + '">copy command</button></div>'
+                 +  '<pre id="acmd-' + esc(id) + '">' + esc(cmd) + "</pre>"
+                 +  '<textarea class="reason" data-id="' + esc(id) + '" rows="2"'
+                 +    ' placeholder="Reason for refusing (optional, sent back to the model)"></textarea>'
+                 +  "</div>";
+        }
+    });
+    $("approval-list").innerHTML = html;
+}
+
+function render() {
+    renderCalls();
+    renderApprovals();
+}
+
+// The clipboard, with the button itself as feedback. Cockpit serves https, so the async API works.
+function copyText(text, btn) {
+    var old = btn.textContent;
+    navigator.clipboard.writeText(text).then(function () {
+        btn.textContent = "copied";
+        setTimeout(function () { btn.textContent = old; }, 1200);
+    }, function () { btn.textContent = "copy failed"; });
+}
+
+// One row action, shared by the commands table and the approvals block.
+function onRowAction(act, id, btn) {
+    if (act === "expand") {
+        if (expanded[id]) delete expanded[id];
+        else {
+            expanded[id] = true;
+            // the output of a finished call is fetched once, on the first expand
+            if (!detailData[id] && calls.some(function (c) { return String(c.id) === id; })) {
+                send({ cmd: "get", id: Number(id) });
+            }
+        }
+        render();
+    } else if (act === "delete") {
+        // optimistic: the row goes now, the daemon confirms by simply not sending it back
+        calls = calls.filter(function (c) { return String(c.id) !== id; });
+        delete expanded[id];
+        delete detailData[id];
+        render();
+        send({ cmd: "delete", id: Number(id) });
+    } else if (act === "copy") {
+        var el = $(btn.getAttribute("data-target"));
+        copyText(el ? el.textContent : "", btn);
+    }
 }
 
 // ===== Events =====
@@ -396,22 +487,31 @@ function attachEvents() {
         else if (btn.id === "btn-dismiss-update") { update = null; renderUpdate(); }
     });
     $("search").addEventListener("input", function (e) { filter = e.target.value.toLowerCase(); render(); });
-    $("detail-close").addEventListener("click", function () { $("detail").hidden = true; openId = null; });
 
+    // Whether the view sits at the bottom decides if a re-render scrolls to the newest row.
+    $("calls-scroll").addEventListener("scroll", function () {
+        var w = $("calls-scroll");
+        w.dataset.atBottom = (w.scrollHeight - w.scrollTop - w.clientHeight < 60) ? "1" : "0";
+    });
 
     // Buttons are re-created on every render, so the handlers live on the container.
     $("approval-list").addEventListener("click", function (e) {
         var btn = e.target.closest("button[data-act]");
         if (!btn) return;
-        var id = Number(btn.getAttribute("data-id"));
-        var box = document.querySelector('textarea.reason[data-id="' + id + '"]');
-        send({ cmd: btn.getAttribute("data-act"), id: id, reason: box ? box.value : "" });
+        var act = btn.getAttribute("data-act");
+        var id = btn.getAttribute("data-id");
+        if (act === "approve" || act === "reject") {
+            var box = document.querySelector('textarea.reason[data-id="' + id + '"]');
+            send({ cmd: act, id: Number(id), reason: box ? box.value : "" });
+        } else {
+            onRowAction(act, id, btn);
+        }
     });
 
     $("calls").addEventListener("click", function (e) {
-        var row = e.target.closest(".row");
-        if (!row) return;
-        send({ cmd: "get", id: Number(row.getAttribute("data-id")) });
+        var btn = e.target.closest("button[data-act]");
+        if (!btn) return;
+        onRowAction(btn.getAttribute("data-act"), btn.getAttribute("data-id"), btn);
     });
 
     $("conn-form").addEventListener("submit", function (e) {

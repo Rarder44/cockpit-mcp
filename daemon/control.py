@@ -6,6 +6,7 @@ uses for podman.socket) and speaks one JSON object per line: a request in, a res
     {"cmd": "status"}                       what the daemon is configured to do
     {"cmd": "recent", "limit": 50}          newest calls
     {"cmd": "get", "id": 12}                one call, including its output
+    {"cmd": "delete", "id": 12}             remove one call from the history
     {"cmd": "search", "pattern": "journal"} calls whose argv contains the pattern
     {"cmd": "pending"}                     calls waiting for a human
     {"cmd": "approve", "id": 12}            run it
@@ -57,6 +58,9 @@ def handle_line(line, ctx, conn=None):
         if cmd == "get":
             row = db.get(ctx["con"], int(req.get("id", 0)))
             return json.dumps({"ok": True, "call": _slim(row, full=True) if row else None})
+        if cmd == "delete":
+            return json.dumps({"ok": db.delete(ctx["con"], int(req.get("id", 0)))})
+
         if cmd == "search":
             rows = db.search(ctx["con"], str(req.get("pattern", "")), int(req.get("limit", 50)))
             return json.dumps({"ok": True, "calls": [_slim(r) for r in rows]})

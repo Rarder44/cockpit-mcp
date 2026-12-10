@@ -53,9 +53,9 @@ The Cockpit page. No build step — copy the directory and it works.
 |---|---|
 | `manifest.json` | Registers the page in the dashboard under the label **MCP**, requires Cockpit >= 265. |
 | `version.js` | `VERSION` / `UPDATE_REPO` constants. Always `"dev"`/empty in the repo; injected by `tools/generate_install.sh` at release time. A dev copy never offers an update. |
-| `index.html` | The page: mode banner, registrations, approvals, command list, output panel, install log. |
-| `app.js` | One `stream` channel to the daemon's unix socket. Handles pushed events, renders, offers to install when the daemon is down, and checks GitHub releases for updates (`checkUpdate`/`installUpdate`: curl against the releases API, Install runs the release `install.sh` as root). |
-| `style.css` | Plain CSS on top of the Cockpit theme. The mode banner is sticky and never hidden. |
+| `index.html` | The page (issue 23 layout): top bar (status dot, search, reload, updates), state banner, the commands table in the centre, approvals below it, collapsible MCP clients, daemon log, install log. |
+| `app.js` | One `stream` channel to the daemon's unix socket. The commands table is oldest-first and stays pinned to the bottom (unless the operator scrolled up); rows expand into cards with the full command/output and copy buttons; per-row delete; approvals show tier/mode chips left and accept/refuse right. Also: install offer when the daemon is down, GitHub update check (`checkUpdate`/`installUpdate`). |
+| `style.css` | The whole look (issue 23): CSS variables, cards on a soft grey background, sticky table header, alternating rows, state chips. |
 | `install.sh` | Installs the daemon: package manager detection, dependencies, directories, config, systemd unit (written with `systemctl restart`, never a no-op `start`), and the daemon code in `/usr/share/cockpit-mcp-daemon/daemon/` — copied from the sibling `daemon/` when there is one (release zip, source tree), otherwise downloaded from the latest release EVERY time, so updates really refresh the daemon (issue 21). POSIX `sh`, no bash. `--dry-run` for testing. |
 | `icon.svg` | The menu icon referenced by the manifest. |
 

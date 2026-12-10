@@ -12,78 +12,99 @@
     <script src="../base1/cockpit.js"></script>
 </head>
 <body>
-    <!-- The mode banner. With auto + admin the operator is the only safety net, so this is never
-         allowed to disappear: it is the one thing on screen that says what the model may do. -->
+    <!-- ===== Top bar: identity, live status, and the only global controls ===== -->
+    <header class="topbar">
+        <div class="brand">
+            <span id="conn" class="dot dot-down" title="disconnected"></span>
+            <h1>MCP</h1>
+            <span class="sub">model commands, watched by a human</span>
+        </div>
+        <div class="tools">
+            <input type="search" id="search" class="search" placeholder="Filter commands…">
+            <button id="refresh" type="button" class="btn btn-ghost" title="Reload the history">Reload</button>
+            <button id="btn-check-ver" type="button" class="btn btn-ghost" title="Check for updates now">Updates</button>
+            <span id="update-status" class="update-status"></span>
+        </div>
+    </header>
+
+    <!-- The state banner: default tier/mode, and the install offer when the daemon is down. -->
     <div id="banner" class="banner banner-unknown">connecting to the daemon&hellip;</div>
 
     <!-- Update banner: shown only when the GitHub repo has a newer release. -->
     <div id="update-banner" class="update-banner" hidden></div>
 
-    <header class="toolbar">
-        <div class="toolbar-left">
-            <label class="search">
-                <input type="search" id="search" placeholder="Search commands by argument&hellip;">
-            </label>
-            <button id="refresh" type="button" class="pf-button pf-button--secondary">Refresh</button>
-        </div>
-        <div class="toolbar-right">
-            <button id="btn-check-ver" type="button" class="pf-button pf-button--secondary" title="Check for updates now">Check for updates</button>
-            <span id="update-status" class="update-status"></span>
-            <span id="conn" class="conn conn-down">disconnected</span>
-        </div>
-    </header>
+    <main>
+        <!-- ===== The centre of the page: every command, newest pinned to the bottom ===== -->
+        <section class="card">
+            <div class="card-head">
+                <h2>Commands</h2>
+                <span id="calls-count" class="count"></span>
+            </div>
+            <div class="table">
+                <div class="thead">
+                    <span class="col-exp"></span>
+                    <span class="col-cmd">command</span>
+                    <span class="col-status">result</span>
+                    <span class="col-act"></span>
+                </div>
+                <!-- scrollable; JS keeps it pinned to the bottom unless the operator scrolled up -->
+                <div id="calls-scroll" class="tbody">
+                    <div id="calls"></div>
+                </div>
+            </div>
+        </section>
 
-    <!-- Which MCP clients may connect, and what each one is allowed to do. -->
-    <section class="connections">
-        <h2>Registered clients</h2>
-        <div id="conn-list"></div>
-        <form id="conn-form" class="conn-form">
-            <input type="text" id="conn-name" placeholder="name" required>
-            <select id="conn-tier">
-                <option value="read_only">read_only</option>
-                <option value="user">user</option>
-                <option value="admin">admin</option>
-            </select>
-            <select id="conn-mode">
-                <option value="approval">approval</option>
-                <option value="auto">auto</option>
-            </select>
-            <button type="submit" class="pf-button pf-button--primary">Register</button>
-        </form>
-        <!-- A new token appears here exactly once. It is never stored, so it cannot be shown again. -->
-        <p id="conn-token" class="conn-token" hidden></p>
-    </section>
+        <!-- ===== Incoming commands that wait for a human, below the table ===== -->
+        <section id="approvals" class="card approvals" hidden>
+            <div class="card-head">
+                <h2>Waiting for your decision</h2>
+                <span class="count hint">the model is blocked until you answer</span>
+            </div>
+            <div id="approval-list"></div>
+        </section>
 
-    <!-- Approvals live above the history: they are the things that need a human right now. -->
-    <section id="approvals" class="approvals" hidden>
-        <h2>Waiting for your decision</h2>
-        <div id="approval-list"></div>
-    </section>
+        <!-- ===== MCP clients: registration lives at the bottom, out of the way ===== -->
+        <details class="card clients">
+            <summary>
+                <h2>MCP clients</h2>
+                <span class="count hint">who may connect, and with what privilege</span>
+            </summary>
+            <p class="explain">
+                Commands are stateless: any number of MCP servers may connect at the same time
+                without stepping on each other. A client registers here with a <b>name</b> (just a
+                label for you) and gets a <b>token</b> it must present; the token decides its
+                <b>tier</b> (what it may touch) and <b>mode</b> (whether you approve each command).
+            </p>
+            <div id="conn-list"></div>
+            <form id="conn-form" class="conn-form">
+                <input type="text" id="conn-name" placeholder="name" required>
+                <select id="conn-tier">
+                    <option value="read_only">read_only</option>
+                    <option value="user">user</option>
+                    <option value="admin">admin</option>
+                </select>
+                <select id="conn-mode">
+                    <option value="approval">approval</option>
+                    <option value="auto">auto</option>
+                </select>
+                <button type="submit" class="btn btn-primary">Register</button>
+            </form>
+            <!-- A new token appears here exactly once. It is never stored, so it cannot be shown again. -->
+            <p id="conn-token" class="conn-token" hidden></p>
+        </details>
 
-    <section class="history">
-        <h2>Commands</h2>
-        <div id="calls"></div>
-    </section>
-
-    <!-- The output of one call, filled in when a row is opened. Fetched separately so that nothing
-         large is ever pushed down the channel (cockpit #12580). -->
-    <section id="detail" class="detail" hidden>
-        <h2 id="detail-title">Output</h2>
-        <pre id="detail-body"></pre>
-        <button id="detail-close" type="button" class="pf-button pf-button--secondary">Close</button>
-    </section>
+        <!-- ===== The daemon's own log, so errors never need ssh ===== -->
+        <section class="card">
+            <div class="card-head">
+                <h2>Daemon log</h2>
+                <button id="log-refresh" type="button" class="btn btn-ghost">Refresh</button>
+            </div>
+            <pre id="log-body" class="log-body">loading&hellip;</pre>
+        </section>
+    </main>
 
     <!-- Output of the installer, shown only when the operator asked for it. -->
     <pre id="install-log" class="install-log" hidden></pre>
-
-    <!-- The daemon's own log (it tees everything it prints to a file): what used to need
-         ssh + journalctl is now on the page. Issue 20. -->
-    <section class="daemon-log">
-        <h2>Daemon log
-            <button id="log-refresh" type="button" class="pf-button pf-button--secondary">Refresh</button>
-        </h2>
-        <pre id="log-body" class="log-body">loading&hellip;</pre>
-    </section>
 
     <script src="version.js"></script>
     <script src="app.js"></script>

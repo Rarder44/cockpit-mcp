@@ -138,6 +138,18 @@ def get(con, row_id):
         return None
 
 
+def delete(con, row_id):
+    """Remove one call from the history. True if a row went, False if there was none."""
+    try:
+        with _LOCK:
+            cur = con.execute("DELETE FROM calls WHERE id=?", (row_id,))
+            con.commit()
+        return cur.rowcount > 0
+    except Exception as e:
+        print(f"[db] cannot delete call {row_id}: {e}", file=sys.stderr)
+        return False
+
+
 def recent(con, limit=50):
     """Newest calls first, as a list of dicts. Returns [] on failure."""
     try:

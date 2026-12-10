@@ -26,6 +26,7 @@ function check(name, cond, detail) {
 function el(id) {
     return {
         id: id, innerHTML: "", textContent: "", className: "", hidden: true, value: "",
+        dataset: {}, scrollTop: 0, scrollHeight: 100, clientHeight: 50,
         listeners: {},
         addEventListener: function (t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); },
         fire: function (t, e) { (this.listeners[t] || []).forEach(function (f) { f(e || {}); }); },
@@ -111,7 +112,28 @@ fire("message", JSON.stringify({ event: "pending", id: 7, argv: ["systemctl", "r
 check("the approval section is shown", get("approvals").hidden === false);
 check("the command is on screen", get("approval-list").innerHTML.indexOf("systemctl restart nginx") >= 0,
       get("approval-list").innerHTML);
-check("a reason box exists", /textarea/.test(get("approval-list").innerHTML));
+check("the tier is on the row, to the left", /chip-tier">admin/.test(get("approval-list").innerHTML),
+      get("approval-list").innerHTML);
+// the reason box lives in the expanded card now (issue 23)
+let apprExp = { getAttribute: function (k) { return k === "data-act" ? "expand" : "7"; } };
+get("approval-list").listeners.click[0]({ target: { closest: function () { return apprExp; } } });
+check("expanding shows the reason box", /textarea/.test(get("approval-list").innerHTML),
+      get("approval-list").innerHTML);
+
+console.log("=== the commands table: expand fetches, delete removes (issue 23)");
+fire("message", JSON.stringify({ calls: [{ id: 3, argv: ["ls", "/var"], tier: "read_only",
+    mode: "approval", approval: "approved", exit_code: 0, output_bytes: 11 }] }));
+let tblExp = { getAttribute: function (k) { return k === "data-act" ? "expand" : "3"; } };
+get("calls").listeners.click[0]({ target: { closest: function () { return tblExp; } } });
+check("expanding a row fetches its output once", sent.some(function (m) {
+    return m.cmd === "get" && m.id === 3; }), sent);
+fire("message", JSON.stringify({ call: { id: 3, argv: ["ls", "/var"], output: "bin\netc" } }));
+check("the expanded card shows the output", /bin/.test(get("calls").innerHTML),
+      get("calls").innerHTML);
+let tblDel = { getAttribute: function (k) { return k === "data-act" ? "delete" : "3"; } };
+get("calls").listeners.click[0]({ target: { closest: function () { return tblDel; } } });
+check("the delete button sends delete", sent.some(function (m) {
+    return m.cmd === "delete" && m.id === 3; }), sent);
 
 console.log("=== approve and reject send what the daemon expects");
 let approveBtn = { getAttribute: function (k) { return k === "data-act" ? "approve" : "7"; } };
@@ -172,7 +194,7 @@ console.log("=== a dead daemon is reported, and offers to fix it");
           /socket file does not exist/.test(get("banner").innerHTML), get("banner").innerHTML);
     check("an install button appears", /install-btn/.test(get("banner").innerHTML),
           get("banner").innerHTML);
-    check("the connection light goes red", get("conn").className.indexOf("conn-down") >= 0);
+    check("the connection light goes red", get("conn").className.indexOf("dot-down") >= 0);
 
     console.log("=== installing is offered, never done silently");
     var btn = get("install-btn");

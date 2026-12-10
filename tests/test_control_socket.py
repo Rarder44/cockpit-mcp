@@ -65,6 +65,7 @@ check("status reports the tier and mode", r["ok"] and r["tier"] == "read_only", 
 
 r = ask({"cmd": "recent", "limit": 10})
 check("recent lists both calls", r["ok"] and len(r["calls"]) == 2, r)
+# NOTE: the delete section below removes `row`, so the checks after it expect one call left.
 check("newest first", r["calls"][0]["argv"] == ["journalctl", "-n", "5"], r["calls"][0])
 check("argv arrives as a list", r["calls"][1]["argv"] == ["echo", "via-page"])
 check("output is NOT in the list", "output" not in r["calls"][0],
@@ -75,6 +76,14 @@ check("get returns the output", r["ok"] and "via-page" in r["call"]["output"], r
 
 r = ask({"cmd": "search", "pattern": "journal"})
 check("search finds the match", r["ok"] and len(r["calls"]) == 1, r)
+
+print("=== the page can delete a command (issue 22)")
+r = ask({"cmd": "delete", "id": row})
+check("delete reports success", r["ok"] is True, r)
+r = ask({"cmd": "get", "id": row})
+check("the row is gone", r["ok"] and r["call"] is None, r)
+r = ask({"cmd": "delete", "id": 99999})
+check("deleting nothing says so", r["ok"] is False, r)
 
 print("=== bad input is data, not a crash")
 r = ask({"cmd": "nonsense"})
