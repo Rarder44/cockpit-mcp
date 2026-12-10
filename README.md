@@ -1,0 +1,110 @@
+# cockpit-mcp
+
+A [Cockpit](https://cockpit-project.org) plugin that lets a language model run commands on a Linux
+host over [MCP](https://modelcontextprotocol.io), with the operator in control of what it may touch.
+
+The plugin adds a page to the Cockpit dashboard. Behind it, a daemon acts as an **MCP server**: an
+assistant running elsewhere — Claude, or a local model — connects to it and works on the host. The
+page shows every command the model asked for and its output, and in approval mode a human decides.
+
+```
+external LLM  --MCP-->  daemon (systemd service)  <--unix socket--  Cockpit page
+                        - MCP server                  stream channel   - command list
+                        - tier/mode per client        (bidirectional,  - approve/reject
+                        - bwrap sandbox executor      so push,          - history search
+                        - SQLite history               no polling)     - mode banner
+                        - approval queue
+```
+
+## What it gives you
+
+- **Three privilege tiers.** `read_only` runs as root inside a bubblewrap sandbox: it can read
+  anything on the host but writes fail with `EROFS` from the kernel, and `CAP_KILL` is dropped so it
+  cannot signal host processes. `user` runs as an unprivileged uid with its own home writable.
+  `admin` is unsandboxed.
+- **Two execution modes.** `auto` runs commands immediately. `approval` parks each one until a human
+  decides on the page, with an optional typed reason that goes back to the model verbatim.
+- **A complete history.** Every command, its arguments, tier, mode, decision, exit code and output,
+  searchable from the page.
+- **Per-client identity.** A token decides a client's tier and mode; the token is shown once and
+  never stored.
+
+Containment comes from the mount view, **not** from classifying commands. That is deliberate: a shell
+is Turing-complete, so no allowlist survives `less !sh`. Every option in the sandbox argument list was
+measured on real hardware; see `ANALYSIS-sandbox-and-transport.md`.
+
+## Installing
+
+The plugin has **no build step** — copy the `plugin/` directory into a Cockpit package directory:
+
+```bash
+sudo cp -r plugin /usr/share/cockpit/cockpit-mcp
+```
+
+Then open the **MCP** page in Cockpit. If the daemon is not installed, the page offers an
+**Install** button; pressing it runs `install.sh` as root, which installs `bubblewrap`, creates the
+directories and config, writes the systemd unit and starts the daemon. Nothing is installed silently
+on page load.
+
+To do it by hand instead:
+
+```bash
+sudo plugin/install.sh
+cp config-DEFAULT.ini config.ini      # then edit
+python3 -m daemon.main config.ini
+```
+
+## Configuration
+
+`config-DEFAULT.ini` documents every key. The ones that matter:
+
+| key | default | notes |
+|---|---|---|
+| `http_bind` / `http_port` | `127.0.0.1` / `8765` | loopback by default — with `require_token = false` anyone who can reach the port gets the default tier |
+| `default_tier` / `default_mode` | `read_only` / `approval` | what a connection with no token gets |
+| `writable_paths` | `/tmp` | changing this changes what "read-only" means |
+| `require_token` | `false` | turn it on before exposing the endpoint beyond the local machine |
+
+## Tests
+
+Plain scripts, no framework, one feature each, stopping at the first failure.
+
+```bash
+python3 tests/test_history.py         # the command is recorded with its outcome
+python3 tests/test_mcp_tools.py       # an MCP client can handshake and run a command
+python3 tests/test_sandbox.py         # the tiers contain the command   (needs root)
+python3 tests/test_approval.py        # park, approve, reject, timeout
+python3 tests/test_control_socket.py  # the page can read the history
+python3 tests/test_identity.py        # the token decides the tier
+python3 tests/test_integration.py     # the whole loop, real daemon, no mocks
+node    tests/test_plugin.js          # the page logic, against a stubbed cockpit
+```
+
+`tests/test_sandbox.py` only means something **as root**: as a normal user file permissions already
+block most writes and the checks pass for the wrong reason.
+
+```bash
+tools/remote-run-tests.sh             # sync to a target host and run everything there
+tools/sandbox-test.sh                 # the original sandbox measurements
+```
+
+## Reading order for the design
+
+- `ROADMAP.md` — what was built, in what order, and what is deliberately not built.
+- `RESEARCH-existing-projects.md` — every existing project in this niche, and why none of them fit.
+- `DESIGN-analysis.md` — the requirements checked against reality, including why the MCP server
+  cannot live inside the plugin.
+- `ANALYSIS-sandbox-and-transport.md` — the measurements behind the sandbox, including two
+  assumptions that turned out to be wrong.
+- `.AGENTIC_PROGRAMMING/` — overview, structure, how to run and test.
+- `issues/` — one file per task, with how each was solved.
+
+## Known limitations
+
+- The approval wait blocks the model's tool call, so a client with a short timeout may abandon it.
+  The request/poll shape is the fallback if that happens in practice.
+- `--ro-bind / /` drags in every host mount. Verified on a clean container, not on a host with nfs,
+  overlayfs or other containers' volumes.
+- The systemd unit is written but has not been run under systemd.
+- The page has not been rendered inside a real Cockpit; its logic is tested against a stub.
+- Redaction of secrets before they reach the history is **not** implemented, by operator decision.

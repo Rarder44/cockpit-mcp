@@ -52,7 +52,7 @@ Smallest thing an external MCP client can talk to.
 - Done when: MCP inspector or Claude Code connects, lists the tool, runs `ls`, and the row appears
   in the database.
 
-## Phase 2 — the sandbox tiers (the riskiest assumption, so earliest real test)
+## Phase 2 — the sandbox tiers (the riskiest assumption, so earliest real test) — **DONE**
 
 - One executor that builds the bwrap argv from a tier definition, with the conditional punches.
 - Three tiers: read-only (root, sandboxed, `CAP_KILL` dropped), user (own uid, home writable),
@@ -62,7 +62,7 @@ Smallest thing an external MCP client can talk to.
 - Done when: `tools/sandbox-test.sh` passes as root against the tier definitions, and a write
   attempt under the read-only tier fails in `/etc`, `/proc/sys` and `/dev`.
 
-## Phase 3 — approval queue and execution modes (R6, R7)
+## Phase 3 — approval queue and execution modes (R6, R7) — **DONE**
 
 - Per connection: `{tier, mode}` where mode is `auto` or `approval`. All six combinations are legal
   by operator decision; auto is not restricted by policy.
@@ -73,7 +73,7 @@ Smallest thing an external MCP client can talk to.
 - Done when: an approval appears in the daemon's queue, is rejected with a reason, and the model
   receives that reason verbatim.
 
-## Phase 4 — the Cockpit plugin (R1, R2)
+## Phase 4 — the Cockpit plugin (R1, R2) — **DONE**
 
 - Menu entry + page. `cockpit.channel({payload:"stream", unix:".../daemon.sock"})`.
 - Live list of commands received and executed; approve/reject with a reason box; history search.
@@ -83,13 +83,13 @@ Smallest thing an external MCP client can talk to.
 - Done when: a command run from an external client appears on the page within a second and can be
   approved or rejected from there.
 
-## Phase 5 — identity and registration
+## Phase 5 — identity and registration — **DONE**
 
 - Tokens map to `{tier, mode}`. Which client connects with which privileges.
 - A registration view on the page: add/revoke connections.
 - Done when: two clients with different tiers produce different results for the same command.
 
-## Phase 6 — packaging and self-install (issue 06)
+## Phase 6 — packaging and self-install (issue 06) — **DONE**
 
 - The plugin must not require manual daemon setup: on first use, detect whether the daemon is
   installed and running, and if not run a shipped install script as root via
@@ -99,12 +99,21 @@ Smallest thing an external MCP client can talk to.
 - Install script: bubblewrap, systemd unit, config, runtime dir, socket, start.
 - Done when: a clean target gets a working system from the page alone.
 
-## Phase 7 — hardening, only if it earns its place
+## Phase 7 — hardening, only if it earns its place — **not done, deprioritised by the operator**
 
 - Additional capability drops (`CAP_SYS_MODULE`, `CAP_NET_ADMIN`), each needing its own test.
 - Optional `--unshare-net` for the read-only tier.
 - Redaction of secrets before they reach the history — **explicitly deprioritised by the operator**,
   listed here so it is a decision rather than an omission.
+
+## Status
+
+Phases 1-6 are built and pushed. Every suite passes locally and on the target host:
+history 10, MCP tools 20, sandbox 17, approval 16, control socket 14, identity 18, integration 21,
+plugin page 24. `tests/test_integration.py` runs the real daemon with no mocks.
+
+Phase 7 was deprioritised by the operator: secrets in the history are accepted, and the exotic-mount
+and big-output risks are deferred until they actually break something.
 
 ## Known risks, in the order they will bite
 

@@ -16,6 +16,11 @@ Drive it by hand:
     python3 tests/test_history.py
     python3 tests/test_mcp_tools.py
     python3 tests/test_control_socket.py
+    python3 tests/test_sandbox.py          # only meaningful as root
+    python3 tests/test_approval.py
+    python3 tests/test_identity.py
+    python3 tests/test_integration.py
+    node    tests/test_plugin.js
 
 Plain scripts, no framework, one feature each, stopping at the first failure. Run only the test for
 what you touched.

@@ -22,7 +22,9 @@ The host-side process. Phase 1: MCP endpoint, history, one tool.
 | `db.py` | SQLite history. Inline SQL, `CREATE TABLE IF NOT EXISTS`, parameters everywhere. One lock guards all access because the HTTP server uses one thread per request. |
 | `executor.py` | `run()` → `Result(exit_code, output, duration_ms)`. Never raises. **Phase 1 runs unsandboxed**; the `tier` argument is already there for phase 2. |
 | `mcp_http.py` | MCP over Streamable HTTP, by hand. Four methods; POST answered with plain JSON, no SSE stream (GET returns 405, which the spec allows). |
-| `control.py` | Unix socket for the Cockpit page, one JSON object per line: `status`, `recent`, `get`, `search`. Approve/reject arrive in phase 3. |
+| `control.py` | Unix socket for the Cockpit page, one JSON object per line: `status`, `recent`, `get`, `search`, `pending`, `approve`, `reject`, `connections`, `add_connection`, `revoke_connection`, `watch`. `watch` pushes events so the page never polls. Refuses to start if another daemon already answers on the socket. |
+| `sandbox.py` | Turns a tier into the argv that contains the command. Raises `SandboxError` rather than weakening: no bubblewrap means the read-only tier refuses to run. |
+| `approval.py` | The queue of parked calls, keyed by the history row id. The decision is written to `calls.approval`, so queue and history cannot drift. |
 
 ## `tests/`
 
@@ -32,7 +34,25 @@ Plain scripts, one feature each, fail fast, no framework. See `05-RUN-AND-TEST.m
 |---|---|
 | `test_history.py` | a command that ran is in the history, with its outcome and truncation |
 | `test_mcp_tools.py` | an MCP client can handshake, list the tool, run a command, and get failures as results |
-| `test_control_socket.py` | the page can read the history over the unix socket |
+| `test_control_socket.py` | the page can read the history over the unix socket, and a second daemon cannot steal the socket |
+| `test_sandbox.py` | the tiers contain the command — **needs root** to mean anything |
+| `test_approval.py` | park, approve, reject with a reason, timeout |
+| `test_identity.py` | the token decides the tier; two clients, same command, different results |
+| `test_integration.py` | the whole loop against the **real daemon**, no mocks |
+| `test_plugin.js` | the page logic against a stubbed `cockpit` and DOM (`node tests/test_plugin.js`) |
+
+## `plugin/`
+
+The Cockpit page. No build step — copy the directory and it works.
+
+| File | What it is |
+|---|---|
+| `manifest.json` | Registers the page in the dashboard under the label **MCP**, requires Cockpit >= 265. |
+| `index.html` | The page: mode banner, registrations, approvals, command list, output panel, install log. |
+| `app.js` | One `stream` channel to the daemon's unix socket. Handles pushed events, renders, and offers to install when the daemon is down. |
+| `style.css` | Plain CSS on top of the Cockpit theme. The mode banner is sticky and never hidden. |
+| `install.sh` | Installs the daemon: package manager detection, dependencies, directories, config, systemd unit. `--dry-run` for testing. |
+| `icon.svg` | The menu icon referenced by the manifest. |
 
 ## `tools/`
 

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16">
+  <!-- A terminal prompt with a gate: the page shows what the model wants and decides. -->
+  <rect x="1" y="2" width="14" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/>
+  <path d="M4 6l2.5 2L4 10" fill="none" stroke="currentColor" stroke-width="1.4"
+        stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="8" y1="10.5" x2="12" y2="10.5" stroke="currentColor" stroke-width="1.4"
+        stroke-linecap="round"/>
+</svg>
