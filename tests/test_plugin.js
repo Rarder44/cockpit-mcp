@@ -58,6 +58,9 @@ const sandbox = {
 sandbox.window = sandbox;
 
 vm.createContext(sandbox);
+
+// app.js reads VERSION/UPDATE_REPO from version.js; the repo copy is the dev one.
+vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "plugin", "version.js"), "utf8"), sandbox);
 vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "plugin", "app.js"), "utf8"), sandbox);
 
 function fire(type, data) { (listeners[type] || []).forEach(function (f) { f({}, data); }); }

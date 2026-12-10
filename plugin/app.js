@@ -22,6 +22,9 @@ var INSTALL_CANDIDATES = [
 ];
 
 var chan = null;
+var update = null;       // {available, installed, latest, url} — banner aggiornamento
+var checkStatus = null;  // {text} or {error} — riga di stato sotto "Check for updates"
+var UPDATE_CACHE = "/tmp/cockpit-mcp-update-latest.sh";
 var calls = [];          // newest first
 var pending = {};        // id -> call, the ones waiting for a human
 var reasonFor = {};      // id -> the text typed in the reason box
@@ -148,6 +151,104 @@ function showToken(msg) {
         + ' &mdash; copy it now, it is shown once and is never stored.';
 }
 
+// ===== Auto-update =====
+//
+// Stesso meccanismo di cockpit-avahi: VERSION/UPDATE_REPO vivono in version.js (iniettate dal
+// tool di rilascio), il check legge l'API GitHub con curl (niente root), l'install scarica
+// l'asset install.sh della release e lo esegue come root. Un errore di rete non e' un guasto:
+// la pagina semplicemente non mostra il banner e la riga di stato dice cosa non ha funzionato.
+
+function updateApiUrl() {
+    return "https://api.github.com/repos/" + UPDATE_REPO + "/releases/latest";
+}
+
+function asInt(v) {
+    var m = /^v?(\d+)$/.exec(String(v == null ? "" : v).trim());
+    return m ? Number(m[1]) : null;
+}
+
+function renderUpdate() {
+    var box = $("update-banner");
+    var st = $("update-status");
+    if (st) st.textContent = checkStatus ? (checkStatus.error || checkStatus.text || "") : "";
+    if (!box) return;
+    if (!update) {
+        box.hidden = true;
+        box.innerHTML = "";
+        return;
+    }
+    box.hidden = false;
+    box.innerHTML = '<span><b>New version ' + esc(update.latest) + " available</b>"
+        + ' <span class="muted">(installed: ' + esc(update.installed) + ")</span></span>"
+        + ' <button id="btn-install-update" class="pf-button pf-button--primary">Install</button>'
+        + ' <button id="btn-dismiss-update" class="pf-button pf-button--secondary">Later</button>';
+}
+
+function checkUpdate() {
+    // Copia dev (repo non configurata): niente da confrontare, silenzio.
+    if (!UPDATE_REPO) return;
+    checkStatus = { text: "Checking for updates…" };
+    renderUpdate();
+    cockpit.spawn(["curl", "-fsSL", updateApiUrl()])
+        .then(function (out) {
+            var release;
+            try { release = JSON.parse(out); } catch (e) {
+                checkStatus = { error: "Update check failed: invalid response from GitHub" };
+                renderUpdate();
+                return;
+            }
+            var cur = asInt(VERSION), latest = asInt(release.tag_name);
+            // Installata "dev" (o non numerica) => se esiste un release, c'e' l'aggiornamento.
+            var available = cur === null ? latest !== null : (latest !== null && latest > cur);
+            var shUrl = null;
+            (release.assets || []).forEach(function (a) {
+                if (a.name === "install.sh" && a.browser_download_url) shUrl = a.browser_download_url;
+            });
+            if (available && shUrl) {
+                update = { available: true, installed: VERSION, latest: latest, url: shUrl };
+                checkStatus = null;
+            } else {
+                update = null;
+                checkStatus = { text: "Up to date (v" + VERSION + ")" };
+            }
+            renderUpdate();
+        })
+        .catch(function (err) {
+            // Errore di rete: non un fallimento della pagina.
+            update = null;
+            checkStatus = { error: "Update check failed: " + (err.message || err) };
+            renderUpdate();
+        });
+}
+
+function installUpdate() {
+    if (!update || !update.url) return;
+    checkStatus = { text: "Downloading and installing…" };
+    renderUpdate();
+    // NOTA: il file scaricato e' in /tmp (scrivibile dall'utente) e viene eseguito come root.
+    // Stesso modello di fiducia del pulsante Install esistente: chi controlla /tmp controlla
+    // gia' la macchina, niente di nuovo si apre qui.
+    cockpit.spawn(["curl", "-fsSL", update.url, "-o", UPDATE_CACHE])
+        .then(function () {
+            // superuser "try": gira come root se puo', altrimenti il fallimento resta visibile nel log.
+            return cockpit.spawn(["bash", UPDATE_CACHE], { superuser: "try", err: "message" });
+        })
+        .then(function (out) {
+            update = null;
+            checkStatus = null;
+            renderUpdate();
+            showInstallLog(out, true);
+            // L'installer ha riavviato il daemon: riconnetti come fa doInstall.
+            if (chan) chan.close();
+            retryConnect();
+        })
+        .catch(function (err) {
+            checkStatus = { error: "Update failed: " + (err.message || err) };
+            renderUpdate();
+            showInstallLog(err.message, false);
+        });
+}
+
 // ===== Messages =====
 
 function onLine(text) {
@@ -231,6 +332,14 @@ function showDetail(call) {
 
 function attachEvents() {
     $("refresh").addEventListener("click", load);
+    $("btn-check-ver").addEventListener("click", checkUpdate);
+    // I bottoni del banner vengono ricreati a ogni render, quindi handler sul contenitore.
+    $("update-banner").addEventListener("click", function (e) {
+        var btn = e.target.closest("button");
+        if (!btn) return;
+        if (btn.id === "btn-install-update") installUpdate();
+        else if (btn.id === "btn-dismiss-update") { update = null; renderUpdate(); }
+    });
     $("search").addEventListener("input", function (e) { filter = e.target.value.toLowerCase(); render(); });
     $("detail-close").addEventListener("click", function () { $("detail").hidden = true; openId = null; });
 
@@ -271,6 +380,7 @@ function attachEvents() {
 function main() {
     attachEvents();
     connect();
+    checkUpdate();
 }
 
 main();

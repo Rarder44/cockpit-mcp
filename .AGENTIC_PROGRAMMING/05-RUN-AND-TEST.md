@@ -21,6 +21,8 @@ Drive it by hand:
     python3 tests/test_identity.py
     python3 tests/test_integration.py
     node    tests/test_plugin.js
+    node    tests/test_update.js            # auto-update banner logic, no network
+    bash    tests/test_generate_install.sh  # release artifacts (writes dist/)
 
 Plain scripts, no framework, one feature each, stopping at the first failure. Run only the test for
 what you touched.

@@ -33,7 +33,20 @@ Containment comes from the mount view, **not** from classifying commands. That i
 is Turing-complete, so no allowlist survives `less !sh`. Every option in the sandbox argument list was
 measured on real hardware; see `ANALYSIS-sandbox-and-transport.md`.
 
-## Installing
+## Install
+
+One line, from the latest GitHub release:
+
+```sh
+curl -fsSL https://github.com/Rarder44/cockpit-mcp/releases/latest/download/install.sh | sudo bash
+```
+
+Notes:
+
+- `sudo` must apply to **bash**, not to `curl` — `sudo curl … | bash` does not work, because the `bash` on the right of the pipe still runs as your normal user.
+- `install.sh` is a small, pure installer (no embedded data): it downloads the `cockpit-mcp-vN.zip` asset **of the same release the script was taken from** and installs it. Internet access is required at install time.
+
+## Installing from a clone
 
 The plugin has **no build step** — copy the `plugin/` directory into a Cockpit package directory:
 
@@ -53,6 +66,16 @@ sudo plugin/install.sh
 cp config-DEFAULT.ini config.ini      # then edit
 python3 -m daemon.main config.ini
 ```
+
+## Updating
+
+Every push to `main` runs `.github/workflows/release.yml`, which publishes a GitHub release
+`vN` (N = previous + 1) with two assets: `install.sh` and `cockpit-mcp-vN.zip`. The page checks
+the releases of `Rarder44/cockpit-mcp` at startup (and on demand with **Check for updates**); when
+a newer version exists a banner offers **Install**, which downloads the release `install.sh` and
+runs it as root — it refreshes the plugin, the daemon code and restarts the service, keeping your
+`config.ini` and history. Repository copies carry `VERSION = "dev"` and never offer an update; the
+constants in `plugin/version.js` are injected by `tools/generate_install.sh` at release time.
 
 ## Configuration
 

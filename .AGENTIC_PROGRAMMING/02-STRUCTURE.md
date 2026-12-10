@@ -40,6 +40,8 @@ Plain scripts, one feature each, fail fast, no framework. See `05-RUN-AND-TEST.m
 | `test_identity.py` | the token decides the tier; two clients, same command, different results |
 | `test_integration.py` | the whole loop against the **real daemon**, no mocks |
 | `test_plugin.js` | the page logic against a stubbed `cockpit` and DOM (`node tests/test_plugin.js`) |
+| `test_update.js` | the page's auto-update logic (check, banner, install) against a stubbed spawn — no network, nothing installed (`node tests/test_update.js`) |
+| `test_generate_install.sh` | the release artifacts: zip entries, VERSION/REPO injection, pure installer contents (`bash tests/test_generate_install.sh`) |
 
 ## `plugin/`
 
@@ -48,10 +50,11 @@ The Cockpit page. No build step — copy the directory and it works.
 | File | What it is |
 |---|---|
 | `manifest.json` | Registers the page in the dashboard under the label **MCP**, requires Cockpit >= 265. |
+| `version.js` | `VERSION` / `UPDATE_REPO` constants. Always `"dev"`/empty in the repo; injected by `tools/generate_install.sh` at release time. A dev copy never offers an update. |
 | `index.html` | The page: mode banner, registrations, approvals, command list, output panel, install log. |
-| `app.js` | One `stream` channel to the daemon's unix socket. Handles pushed events, renders, and offers to install when the daemon is down. |
+| `app.js` | One `stream` channel to the daemon's unix socket. Handles pushed events, renders, offers to install when the daemon is down, and checks GitHub releases for updates (`checkUpdate`/`installUpdate`: curl against the releases API, Install runs the release `install.sh` as root). |
 | `style.css` | Plain CSS on top of the Cockpit theme. The mode banner is sticky and never hidden. |
-| `install.sh` | Installs the daemon: package manager detection, dependencies, directories, config, systemd unit. `--dry-run` for testing. |
+| `install.sh` | Installs the daemon: package manager detection, dependencies, directories, config, systemd unit, and — when a `daemon/` directory sits next to the package (the release zip does) — copies the daemon code to `/usr/share/cockpit-mcp-daemon`. `--dry-run` for testing. |
 | `icon.svg` | The menu icon referenced by the manifest. |
 
 ## `tools/`
@@ -64,6 +67,13 @@ The Cockpit page. No build step — copy the directory and it works.
 | `probe-proc-write.sh` + `probe-proc-remote.sh` | Which bwrap option actually stops root writing through `/proc`. The payload half is scp'd because heredocs do not survive sshpass. `tools/probe-proc-write.sh` |
 | `probe-capkill-remote.sh` | Tests whether `CAP_KILL` can be dropped while keeping read access. Victim must be owned by a **different** uid, else `kill` succeeds anyway. `tools/probe-capkill-remote.sh` (needs `libcap-utils`, `setpriv`) |
 | `probe-recipe-remote.sh` | Verifies the final read-only argument list, including that the `--tmpfs /run/dbus` punch must be conditional. Run as root on the target. |
+| `generate_install.sh` | Builds the release artifacts in `dist/`: `install.sh` (pure installer, only its VERSION/REPO lines change per release) and `cockpit-mcp-vN.zip` (plugin + daemon + config, VERSION/UPDATE_REPO injected). Port of cockpit-avahi's tool. `bash tools/generate_install.sh [-V N] [-R owner/repo]` |
+
+## `.github/workflows/`
+
+| File | What it is |
+|---|---|
+| `release.yml` | On every push to `main`: version = last GitHub release + 1 (via `gh api` with the `CI_PAT` secret), skipped when `plugin/`, `daemon/` and `config-DEFAULT.ini` did not change, then runs `generate_install.sh` and publishes the release `vN` with `install.sh` + `cockpit-mcp-vN.zip`. |
 
 ## `issues/`
 
@@ -75,4 +85,5 @@ The Cockpit page. No build step — copy the directory and it works.
 | `completed/03-answers-sandbox-and-transport.md` | Done — transport, sandbox, auto-mode decisions. |
 | `completed/04-run-sandbox-tests.md` | Done on an unprivileged container — three checks needed a real target. |
 | `completed/05-run-tests-as-root-on-target.md` | Done — 21 PASS / 1 FAIL / 2 SKIP as root; two design assumptions corrected. |
-| `06-self-installing-daemon.md` | **Open** — the plugin must install the daemon itself on first run. Nothing implemented yet. |
+| `06-self-installing-daemon.md` | Superseded — implemented as phase 6 (see `completed/13-phase6-self-install.md`). |
+| `15-auto-update-from-github.md` | Auto-update from GitHub releases (port of cockpit-avahi's mechanism): workflow + generate_install.sh + page banner. |

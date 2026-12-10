@@ -15,6 +15,9 @@
          allowed to disappear: it is the one thing on screen that says what the model may do. -->
     <div id="banner" class="banner banner-unknown">connecting to the daemon&hellip;</div>
 
+    <!-- Update banner: shown only when the GitHub repo has a newer release. -->
+    <div id="update-banner" class="update-banner" hidden></div>
+
     <header class="toolbar">
         <div class="toolbar-left">
             <label class="search">
@@ -23,6 +26,8 @@
             <button id="refresh" type="button" class="pf-button pf-button--secondary">Refresh</button>
         </div>
         <div class="toolbar-right">
+            <button id="btn-check-ver" type="button" class="pf-button pf-button--secondary" title="Check for updates now">Check for updates</button>
+            <span id="update-status" class="update-status"></span>
             <span id="conn" class="conn conn-down">disconnected</span>
         </div>
     </header>
@@ -70,6 +75,7 @@
     <!-- Output of the installer, shown only when the operator asked for it. -->
     <pre id="install-log" class="install-log" hidden></pre>
 
+    <script src="version.js"></script>
     <script src="app.js"></script>
 </body>
 </html>

@@ -80,6 +80,21 @@ echo "--- directories"
 run "create $LIBDIR" mkdir -p "$LIBDIR"
 run "create $RUNDIR" mkdir -p "$RUNDIR"
 
+echo "--- daemon code"
+# Il systemd unit avvia il daemon da qui. La directory esiste accanto AL PACCHETTO solo quando
+# questo viene eseguito da uno zip di rilascio estratto (daemon/ e' sibling di plugin/ dentro
+# lo zip, vedi tools/generate_install.sh): e' il passo che rende un aggiornamento completo.
+# Dal pacchetto cockpit installato non c'e', e si salta.
+DDEST=/usr/share/cockpit-mcp-daemon
+if [ -d "$HERE/../daemon" ]; then
+    run "create $DDEST" mkdir -p "$DDEST"
+    run "install daemon code in $DDEST" cp -a "$HERE/../daemon/." "$DDEST/"
+    # La cache di byte compiled di un'altra macchina non serve a questa.
+    run "drop stale __pycache__" rm -rf "$DDEST/__pycache__"
+else
+    note "no daemon/ next to the package, assuming it is already in $DDEST"
+fi
+
 echo "--- configuration"
 if [ -f "$CONF" ]; then
     note "$CONF already exists, leaving it alone"

@@ -1,0 +1,80 @@
+# cockpit-mcp — pipeline di rilascio (stesso schema di cockpit-avahi).
+# Su ogni push su main: versione = ultimo release GitHub + 1,
+# rigenera install.sh (installer puro) + cockpit-mcp-vN.zip (i file da
+# installare) con quella versione e il repo corrente,
+# e pubblica un GitHub Release "vN" con entrambi gli asset.
+# Niente file VERSION nel repo e niente commit da CI: la versione "vecchia"
+# e' sempre l'ultimo tag pubblicato (evita il loop push->bump->push).
+name: publish
+
+on:
+  push:
+    branches: [main]
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Bump versione (ultimo release + 1)
+        id: ver
+        # API AUTENTICATA (stesso CI_PAT dello step publish): il curl anonimo
+        # ha 60 req/h per IP runner e la risposta vuota e' il modo in cui
+        # GitHub la comunica → LAST="" → NEW=1 → create v1 = collisione.
+        # Autenticata = 5000 req/h + retry + guard: se anche cosi' l'API non
+        # risponde, lo step FALLISCE (niente v1 a caso).
+        env:
+          GH_TOKEN: ${{ secrets.CI_PAT }}
+        run: |
+          LAST=""
+          for i in 1 2 3; do
+            LAST=$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=1" \
+              --jq '.[0].tag_name // empty' 2>/dev/null | grep -o '[0-9]\+' | head -1 || true)
+            [ -n "$LAST" ] && break
+            sleep 5
+          done
+          [ -n "$LAST" ] || { echo "FALLITO: impossibile leggere l'ultimo release dall'API GitHub (3 tentativi). Niente release: meglio fallire che pubblicare v1." >&2; exit 1; }
+          NEW=$(( ${LAST:-0} + 1 ))
+          # Skip se rispetto all'ultimo release tag non e' cambiato NIENTE
+          # del contenuto spedito (plugin/ + daemon/ + config-DEFAULT.ini):
+          # commit solo docs/issues non creano release vuoti.
+          SKIP=false
+          if [ -n "$LAST" ]; then
+            # checkout arriva --no-tags --depth=1: il tag va fetchato esplicito
+            # con refspec che crea il ref LOCALE refs/tags/vN (altrimenti
+            # cat-file -e non lo trova mai → skip non funziona).
+            TAG="v$LAST"
+            git fetch --depth=1 origin "refs/tags/$TAG:refs/tags/$TAG" 2>/dev/null || true
+            if git cat-file -e "${TAG}^{commit}" 2>/dev/null; then
+              N=$(git diff --name-only "${TAG}" HEAD -- plugin/ daemon/ config-DEFAULT.ini | wc -l)
+              [ "$N" -eq 0 ] && SKIP=true
+            fi
+          fi
+          echo "version=$NEW" >> "$GITHUB_OUTPUT"
+          echo "skip=$SKIP" >> "$GITHUB_OUTPUT"
+          if [ "$SKIP" = "true" ]; then
+            echo "Nessun cambio in plugin/, daemon/ o config-DEFAULT.ini rispetto a $LAST → niente release"
+          else
+            echo "Pubblico v$NEW (precedente: ${LAST:-nessuna})"
+          fi
+
+      - name: Genera install.sh + zip file
+        if: steps.ver.outputs.skip != 'true'
+        # ${GITHUB_REPOSITORY} è una env var (dentro ${{ }} va github.repository)
+        run: bash tools/generate_install.sh -V "${{ steps.ver.outputs.version }}" -R "${GITHUB_REPOSITORY}"
+
+      - name: Pubblica GitHub Release
+        # Token del repo (secret CI_PAT): il GITHUB_TOKEN default e' limitato da
+        # Settings>Actions>Workflow permissions.
+        env:
+          GH_TOKEN: ${{ secrets.CI_PAT }}
+        # Literal block '|', NON folded '>-': nel folded scalar i backslash di
+        # continuazione restano letterali.
+        if: steps.ver.outputs.skip != 'true'
+        run: |
+          gh release create "v${{ steps.ver.outputs.version }}" \
+          --title "v${{ steps.ver.outputs.version }}" \
+          --notes "cockpit-mcp v${{ steps.ver.outputs.version }}" \
+          dist/install.sh \
+          "dist/cockpit-mcp-v${{ steps.ver.outputs.version }}.zip"
