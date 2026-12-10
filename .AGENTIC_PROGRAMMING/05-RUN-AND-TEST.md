@@ -89,6 +89,8 @@ verifies separately. Read the line, not just the count.
 
 The probe scripts run on the target; their payloads are scp'd. The target address and credentials
 live in `tools/remote.env` (gitignored; copy `tools/remote.env.example` and fill it in).
+`tools/remote-status.sh "<command>"` runs a command on the target as root for diagnostics
+(default: service status + journal of cockpit-mcp).
 
 ## What to run after which change
 

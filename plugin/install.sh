@@ -81,18 +81,47 @@ run "create $LIBDIR" mkdir -p "$LIBDIR"
 run "create $RUNDIR" mkdir -p "$RUNDIR"
 
 echo "--- daemon code"
-# Il systemd unit avvia il daemon da qui. La directory esiste accanto AL PACCHETTO solo quando
-# questo viene eseguito da uno zip di rilascio estratto (daemon/ e' sibling di plugin/ dentro
-# lo zip, vedi tools/generate_install.sh): e' il passo che rende un aggiornamento completo.
-# Dal pacchetto cockpit installato non c'e', e si salta.
+# Il systemd unit avvia il daemon da qui. Tre vie per popolarlo, in ordine:
+#   1. daemon/ sibling del pacchetto: si corre dallo zip di rilascio estratto (issue 15).
+#   2. nessun daemon/ locale (pulsante Install della pagina, installazione manuale):
+#      si scarica il daemon dall'ultimo release su GitHub (curl + API + zipfile).
+#   3. --dry-run: si stampa solo cosa farebbe.
 DDEST=/usr/share/cockpit-mcp-daemon
+UPDATE_REPO=Rarder44/cockpit-mcp
+
+fetch_daemon() {  # scarica e installa il daemon dall'ultimo release GitHub
+    local api zip_name version work
+    api="https://api.github.com/repos/$UPDATE_REPO/releases/latest"
+    if [ "$DRY" = 1 ]; then
+        echo "  [dry]   download the daemon from the latest $UPDATE_REPO release ($api)"
+        ok=$((ok+1)); return 0
+    fi
+    # Il tag e' "vN": la cartella del download usa il tag, lo zip il numero nudo.
+    zip_name=$(curl -fsSL "$api" \
+        | python3 -c 'import json,sys; r=json.load(sys.stdin); print(r["tag_name"])' 2>/dev/null) \
+        || { fail "cannot read the latest release from GitHub (is there at least one?)"; return 1; }
+    version=${zip_name#v}
+    work=$(mktemp -d)
+    curl -fsSL "https://github.com/$UPDATE_REPO/releases/download/$zip_name/cockpit-mcp-v$version.zip" -o "$work/d.zip" \
+        && python3 -m zipfile -e "$work/d.zip" "$work" \
+        && mkdir -p "$DDEST" \
+        && cp -a "$work/daemon/." "$DDEST/" \
+        && rm -rf "$DDEST/__pycache__" \
+        && say "daemon code from release $zip_name installed in $DDEST" \
+        || fail "cannot download/install the daemon from release $zip_name"
+    rm -rf "$work"
+}
+
 if [ -d "$HERE/../daemon" ]; then
     run "create $DDEST" mkdir -p "$DDEST"
     run "install daemon code in $DDEST" cp -a "$HERE/../daemon/." "$DDEST/"
     # La cache di byte compiled di un'altra macchina non serve a questa.
     run "drop stale __pycache__" rm -rf "$DDEST/__pycache__"
+elif [ -d "$DDEST" ] && [ -f "$DDEST/daemon/main.py" ]; then
+    # gia' installato in precedenza (aggiornamento del solo plugin): niente da fare.
+    note "$DDEST already has the daemon code, leaving it alone"
 else
-    note "no daemon/ next to the package, assuming it is already in $DDEST"
+    fetch_daemon
 fi
 
 echo "--- configuration"
