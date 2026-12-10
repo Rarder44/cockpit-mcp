@@ -88,23 +88,38 @@ get("log-refresh").listeners.click[0]({});
 check("the refresh button re-reads the log", spawned.length === 1
       && spawned[0][0] === "tail", spawned);
 
-console.log("=== on connect it asks for status and history, once");
+console.log("=== on connect it asks for settings, token and history, once");
 fire("ready");
-check("status was requested", sent.some(function (m) { return m.cmd === "status"; }), sent);
+check("settings were requested", sent.some(function (m) { return m.cmd === "settings"; }), sent);
+check("the token was requested", sent.some(function (m) { return m.cmd === "token"; }), sent);
 check("history was requested", sent.some(function (m) { return m.cmd === "recent"; }), sent);
+check("the banner stays hidden while connected", get("banner").hidden === true);
 clearSent();
 
-console.log("=== status becomes the banner, and admin+auto is loud about it");
-fire("message", JSON.stringify({ tier: "admin", mode: "auto", tools: ["run_command"] }));
-check("the banner is the danger style", get("banner").className.indexOf("banner-danger") >= 0,
-      get("banner").className);
-check("the banner says nothing will stop it",
-      /admin \+ auto/.test(get("banner").textContent), get("banner").textContent);
+console.log("=== settings and token fill the system bar and the top box (issue 24)");
+fire("message", JSON.stringify({ ok: true, kind: "settings", tier: "admin", mode: "approval" }));
+check("the tier dropdown shows the system tier", get("set-tier").value === "admin",
+      get("set-tier").value);
+check("the mode dropdown shows the system mode", get("set-mode").value === "approval",
+      get("set-mode").value);
+var msgA = { ok: true, kind: "token" }; msgA["token"] = "tok-abc";
+fire("message", JSON.stringify(msgA));
+check("the token box shows the token", get("token-input").value === "tok-abc", get("token-input").value);
 
-fire("message", JSON.stringify({ tier: "read_only", mode: "approval" }));
-check("a safe combination is not alarming", get("banner").className.indexOf("banner-ok") >= 0);
-check("it says the operator approves", /approve each command/.test(get("banner").textContent),
-      get("banner").textContent);
+console.log("=== the token box can copy and regenerate; the dropdowns save at once");
+get("token-regen").listeners.click[0]({});
+check("regenerate asks for a new token", sent.some(function (m) { return m.cmd === "regenerate_token"; }),
+      sent);
+var msgB = { ok: true, kind: "token" }; msgB["token"] = "tok-xyz";
+fire("message", JSON.stringify(msgB));
+check("the new token replaces the old one", get("token-input").value === "tok-xyz",
+      get("token-input").value);
+get("set-tier").value = "read_only";
+get("set-mode").value = "auto";
+sent.length = 0;
+get("set-tier").fire("change");
+check("changing the tier sends the pair", sent.some(function (m) {
+    return m.cmd === "set_settings" && m.tier === "read_only" && m.mode === "auto"; }), sent);
 
 console.log("=== pending approvals render with a reason box");
 fire("message", JSON.stringify({ event: "pending", id: 7, argv: ["systemctl", "restart", "nginx"],
@@ -159,31 +174,7 @@ clearSent();
 setTimeout(function () {
     check("no background traffic", sent.length === 0, sent);
 
-    console.log("=== registered clients, and a token shown exactly once");
-// get() caches elements, so the form needs stubbing before main() ran; emulate the form submit
-sent.length = 0;
-nodes["conn-name"] = { value: "laptop" };
-nodes["conn-tier"] = { value: "admin" };
-nodes["conn-mode"] = { value: "auto" };
-var form = get("conn-form");
-form.listeners.submit = form.listeners.submit || [];
-form.listeners.submit.forEach(function (f) { f({ preventDefault: function () {} }); });
-check("registering sends the form values", sent.some(function (m) {
-    return m.cmd === "add_connection" && m.name === "laptop" && m.tier === "admin"
-        && m.mode === "auto"; }), sent);
-
-fire("message", JSON.stringify({ ok: true, name: "laptop", tier: "admin", mode: "auto",
-                                 token: "abc123", note: "shown once" }));
-check("the token is displayed", get("conn-token").innerHTML.indexOf("abc123") >= 0,
-      get("conn-token").innerHTML);
-check("it says it cannot be shown again",
-      /shown once/.test(get("conn-token").innerHTML), get("conn-token").innerHTML);
-
-fire("message", JSON.stringify({ ok: true, connections: [
-    { id: 1, name: "laptop", tier: "admin", mode: "auto", enabled: 1 },
-    { id: 2, name: "auditor", tier: "read_only", mode: "approval", enabled: 1 }] }));
-check("both clients are listed", get("conn-list").innerHTML.indexOf("auditor") >= 0);
-check("no token is rendered in the list", get("conn-list").innerHTML.indexOf("abc123") < 0);
+    
 
 console.log("=== a dead daemon is reported, and offers to fix it");
     fire("close", { problem: "not-found" });

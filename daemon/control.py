@@ -13,6 +13,9 @@ uses for podman.socket) and speaks one JSON object per line: a request in, a res
     {"cmd": "reject", "id": 12, "reason": "why"}   refuse it, with an optional reason
     {"cmd": "watch"}                       then receive one JSON line per event, unprompted
     {"cmd": "connections"}                 registered MCP clients (never their tokens)
+    {"cmd": "settings"}                    the system tier/mode (issue 24)
+    {"cmd": "set_settings", "tier": "...", "mode": "..."}   change and persist them
+    {"cmd": "token"} / {"cmd": "regenerate_token"}          the one Bearer token, or a new one
     {"cmd": "add_connection", "name": "...", "tier": "...", "mode": "..."}
     {"cmd": "revoke_connection", "id": 3}
 
@@ -88,6 +91,29 @@ def handle_line(line, ctx, conn=None):
 
         if cmd == "connections":
             return json.dumps({"ok": True, "connections": db.connections(ctx["con"])})
+
+        # ===== system settings (issue 24): tier/mode for the whole daemon, one Bearer token =====
+        if cmd == "settings":
+            return json.dumps({"ok": True, "kind": "settings",
+                               "tier": ctx["cfg"]["default_tier"],
+                               "mode": ctx["cfg"]["default_mode"]})
+        if cmd == "set_settings":
+            tier = req.get("tier") or ctx["cfg"]["default_tier"]
+            mode = req.get("mode") or ctx["cfg"]["default_mode"]
+            if tier not in db_TIERS or mode not in db_MODES:
+                return json.dumps({"ok": False, "error": f"tier must be {db_TIERS}, mode {db_MODES}"})
+            ctx["cfg"]["default_tier"] = tier
+            ctx["cfg"]["default_mode"] = mode
+            db.set_setting(ctx["con"], "default_tier", tier)
+            db.set_setting(ctx["con"], "default_mode", mode)
+            return json.dumps({"ok": True, "kind": "settings", "tier": tier, "mode": mode})
+        if cmd in ("token", "regenerate_token"):
+            # plaintext on purpose: the page shows it again so the operator can copy it.
+            tok = db.get_setting(ctx["con"], "system_token")
+            if cmd == "regenerate_token" or not tok:
+                tok = secrets.token_urlsafe(24)
+                db.set_setting(ctx["con"], "system_token", tok)
+            return json.dumps({"ok": True, "kind": "token", "token": tok})
 
         if cmd == "add_connection":
             name = (req.get("name") or "").strip()

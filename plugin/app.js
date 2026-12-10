@@ -36,7 +36,6 @@ var reasonFor = {};      // id -> the text typed in the reason box
 var detailData = {};     // id -> the full call (output included), fetched on first expand
 var expanded = {};       // id -> true when its expanded card is open
 var filter = "";
-var conns = [];          // registered MCP clients (never their tokens)
 
 function $(id) { return document.getElementById(id); }
 
@@ -61,7 +60,15 @@ function loadLog() {
 
 function connect() {
     chan = cockpit.channel({ payload: "stream", unix: SOCKET });
-    chan.addEventListener("ready", function () { setConn(true); send({ cmd: "status" }); load(); loadLog(); });
+    chan.addEventListener("ready", function () {
+        setConn(true);
+        $("banner").hidden = true;   // the daemon answered: the banner is only for failures
+        // settings and token fill the top bar / settings bar (issue 24)
+        send({ cmd: "settings" });
+        send({ cmd: "token" });
+        load();
+        loadLog();
+    });
     chan.addEventListener("message", function (ev, data) { onLine(data); });
     chan.addEventListener("close", function (ev, opts) {
         setConn(false);
@@ -80,6 +87,7 @@ function connect() {
 // showing an empty page and making the operator guess.
 function showDown(why) {
     $("banner").className = "banner banner-down";
+    $("banner").hidden = false;
     $("banner").innerHTML = esc("Daemon unreachable on " + SOCKET + " - " + why)
         + ' <button id="install-btn" class="btn btn-primary">Install the daemon</button>';
     $("install-btn").addEventListener("click", function () { doInstall(); });
@@ -143,39 +151,13 @@ function send(obj) {
     chan.send(JSON.stringify(obj) + "\n");
 }
 
+// Both dropdowns send the pair: the daemon validates and persists them together (issue 24).
+function sendSettings() {
+    send({ cmd: "set_settings", tier: $("set-tier").value, mode: $("set-mode").value });
+}
+
 function load() {
     send({ cmd: "recent", limit: 100 });
-    send({ cmd: "connections" });
-}
-
-function renderConns() {
-    if (conns.length === 0) {
-        $("conn-list").innerHTML = '<p class="empty">No clients registered. Until one is, anyone '
-            + "who can reach the port gets the default tier.</p>";
-        return;
-    }
-    var html = "";
-    conns.forEach(function (c) {
-        html += '<div class="connrow">'
-             +  '<span class="connrow-name">' + esc(c.name) + "</span>"
-             +  '<span class="chip chip-tier">' + esc(c.tier) + "</span>"
-             +  '<span class="chip ' + (c.mode === "auto" ? "chip-warn" : "chip-ok") + '">'
-             +    esc(c.mode) + "</span>"
-             +  '<button class="btn" data-act="revoke" data-id="'
-             +    esc(c.id) + '">Revoke</button>'
-             +  "</div>";
-    });
-    $("conn-list").innerHTML = html;
-}
-
-// A token is generated on the host, shown once here, and never stored - so there is no way to
-// display it again. Say that plainly instead of implying it can be recovered.
-function showToken(msg) {
-    var el = $("conn-token");
-    el.hidden = false;
-    el.innerHTML = 'Token for <b>' + esc(msg.name) + "</b> (" + esc(msg.tier) + ", " + esc(msg.mode)
-        + "): <code>" + esc(msg.token) + "</code>"
-        + ' &mdash; copy it now, it is shown once and is never stored.';
 }
 
 // ===== Auto-update =====
@@ -318,21 +300,14 @@ function onLine(text) {
         if (msg.event === "pending") { pending[msg.id] = msg; render(); }
         else if (msg.event === "resolved") { delete pending[msg.id]; render(); load(); }
         else if (msg.calls) { calls = msg.calls; render(); }
-        else if (msg.connections) { conns = msg.connections; renderConns(); }
-        else if (msg.token) showToken(msg);
         else if (msg.call && msg.call) { detailData[msg.call.id] = msg.call; render(); }
-        else if (msg.tier !== undefined || msg.mode !== undefined) showBanner(msg);
+        // settings and token (issue 24): they fill the dropdowns and the top-bar token box
+        else if (msg.kind === "settings") {
+            $("set-tier").value = msg.tier;
+            $("set-mode").value = msg.mode;
+        }
+        else if (msg.kind === "token") { $("token-input").value = msg.token; }
     }
-}
-
-function showBanner(msg) {
-    var mode = msg.mode, tier = msg.tier;
-    var risky = mode === "auto" && tier === "admin";
-    $("banner").className = "banner " + (risky ? "banner-danger" : "banner-ok");
-    $("banner").textContent =
-        "Tier: " + tier + "    Mode: " + mode +
-        (mode === "auto" ? "  (commands run WITHOUT asking you)" : "  (you approve each command)") +
-        (risky ? "    admin + auto: nothing will stop it" : "");
 }
 
 // ===== Rendering =====
@@ -514,18 +489,15 @@ function attachEvents() {
         onRowAction(btn.getAttribute("data-act"), btn.getAttribute("data-id"), btn);
     });
 
-    $("conn-form").addEventListener("submit", function (e) {
-        e.preventDefault();
-        send({ cmd: "add_connection", name: $("conn-name").value,
-               tier: $("conn-tier").value, mode: $("conn-mode").value });
-        $("conn-name").value = "";
+    // The system token (issue 24): copy it, or regenerate it (the old one stops working).
+    $("token-copy").addEventListener("click", function () {
+        copyText($("token-input").value, $("token-copy"));
     });
+    $("token-regen").addEventListener("click", function () { send({ cmd: "regenerate_token" }); });
 
-    $("conn-list").addEventListener("click", function (e) {
-        var btn = e.target.closest("button[data-act]");
-        if (!btn || btn.getAttribute("data-act") !== "revoke") return;
-        send({ cmd: "revoke_connection", id: Number(btn.getAttribute("data-id")) });
-    });
+    // tier/mode are system settings: a change is sent and persisted by the daemon at once.
+    $("set-tier").addEventListener("change", sendSettings);
+    $("set-mode").addEventListener("change", sendSettings);
 
     $("approval-list").addEventListener("input", function (e) {
         if (e.target.classList.contains("reason")) reasonFor[e.target.getAttribute("data-id")] = e.target.value;
@@ -537,6 +509,7 @@ function main() {
     // senza cockpit.js la pagina e' mezza morta: dirlo invece di restare muta (issue 18).
     if (typeof cockpit === "undefined") {
         $("banner").className = "banner banner-danger";
+        $("banner").hidden = false;
         $("banner").innerHTML = "Cockpit runtime not loaded (base1/cockpit.js). The page must be "
             + "opened through Cockpit, e.g. <code>https://" + location.hostname + ":9090/cockpit-mcp/</code>"
             + " — check the browser devtools (Network) for a failed cockpit.js request.";

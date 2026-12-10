@@ -49,6 +49,14 @@ CREATE TABLE IF NOT EXISTS connections (
     enabled     INTEGER NOT NULL DEFAULT 1,
     created_at  REAL    NOT NULL
 );
+
+-- System-wide settings (issue 24): the page's tier/mode dropdowns and the single Bearer token.
+-- The token is stored in plaintext ON PURPOSE: the page shows it again so the operator can copy
+-- it. The db lives under /var/lib/cockpit-mcp, readable only by the user the daemon runs as.
+CREATE TABLE IF NOT EXISTS settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 """
 
 _INSERT_CALL = (
@@ -171,6 +179,30 @@ def search(con, pattern, limit=50):
     except Exception as e:
         print(f"[db] cannot search calls: {e}", file=sys.stderr)
         return []
+
+
+def get_setting(con, key):
+    """One system setting, or None. Errors are data: log and return None."""
+    try:
+        with _LOCK:
+            r = con.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+        return r["value"] if r else None
+    except Exception as e:
+        print(f"[db] cannot read setting {key}: {e}", file=sys.stderr)
+        return None
+
+
+def set_setting(con, key, value):
+    """Write one system setting. Returns True on success."""
+    try:
+        with _LOCK:
+            con.execute("INSERT INTO settings (key, value) VALUES (?, ?) "
+                        "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, value))
+            con.commit()
+        return True
+    except Exception as e:
+        print(f"[db] cannot write setting {key}: {e}", file=sys.stderr)
+        return False
 
 
 def add_connection(con, name, token, tier, mode):

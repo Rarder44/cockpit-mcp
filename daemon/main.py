@@ -4,6 +4,7 @@
     python3 -m daemon.main path.ini   # uses another file
 """
 import os
+import secrets
 import sys
 
 from . import config, control, db, mcp_http
@@ -70,6 +71,18 @@ def main():
         print(f"[main] SUMMARY: failed (cannot open {cfg['db_path']})", file=sys.stderr)
         return 1
     print(f"[main]   {cfg['db_path']}")
+
+    # settings (issue 24): the page's tier/mode dropdowns and the Bearer token persist here and
+    # win over the config defaults, so what the operator set on the page survives a restart.
+    t = db.get_setting(con, "default_tier")
+    if t in config.TIERS:
+        cfg["default_tier"] = t
+    m = db.get_setting(con, "default_mode")
+    if m in config.MODES:
+        cfg["default_mode"] = m
+    if not db.get_setting(con, "system_token"):
+        db.set_setting(con, "system_token", secrets.token_urlsafe(24))
+        print("[main]   no system token yet: generated one (the page shows it)")
 
     print("[main] stage 4/5 control socket")
     ctl = None

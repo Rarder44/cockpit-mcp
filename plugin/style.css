@@ -23,6 +23,9 @@
 
 * { box-sizing: border-box; }
 html, body { margin: 0; }
+/* The `hidden` attribute must win over any display rule: without this, elements styled with
+   display:flex (like .update-banner) showed up EMPTY all the time (issue 24). */
+[hidden] { display: none !important; }
 body {
     background: var(--bg);
     color: var(--ink);
@@ -43,6 +46,28 @@ body {
 .dot { width: .6rem; height: .6rem; border-radius: 50%; display: inline-block; align-self: center; }
 .dot-up   { background: var(--ok);  box-shadow: 0 0 0 3px var(--ok-bg); }
 .dot-down { background: var(--bad); box-shadow: 0 0 0 3px var(--bad-bg); }
+
+/* The system token: read-only box + copy + regenerate, next to the branding (issue 24). */
+.tokenbox { display: flex; align-items: center; gap: .3rem; flex: 1 1 16rem; max-width: 34rem; }
+.token-input {
+    flex: 1; min-width: 0; font-family: var(--mono); font-size: .78rem;
+    border: 1px solid var(--line); border-radius: var(--radius);
+    padding: .3rem .6rem; background: var(--bg); color: var(--ink-soft);
+}
+.tokenbox .btn { padding: .25rem .5rem; }
+
+/* The settings bar under the top bar: the two system dropdowns with a short description. */
+.settingsbar {
+    display: flex; align-items: center; gap: .6rem; flex-wrap: wrap;
+    background: var(--card); border-bottom: 1px solid var(--line);
+    padding: .45rem 1rem; font-size: .82rem;
+}
+.settingsbar .set { display: flex; align-items: center; gap: .4rem; font-weight: 600; }
+.settingsbar select {
+    font: inherit; border: 1px solid var(--line); border-radius: 8px;
+    padding: .25rem .4rem; background: var(--card);
+}
+.settingsbar .hint { color: var(--ink-soft); margin-right: .8rem; }
 
 .tools { display: flex; align-items: center; gap: .5rem; }
 .search {
@@ -185,32 +210,17 @@ textarea.reason {
     padding: .4rem .6rem; margin-top: .4rem; background: var(--card);
 }
 
-/* ===== Clients (collapsible, bottom) ===== */
+/* ===== Collapsible cards (the daemon log) ===== */
 
-.clients summary {
+details.card summary {
     display: flex; align-items: center; gap: .8rem; cursor: pointer;
     padding: .6rem 1rem; list-style: none;
 }
-.clients summary::-webkit-details-marker { display: none; }
-.clients summary::before { content: "▸"; color: var(--ink-soft); }
-.clients[open] summary::before { content: "▾"; }
-.clients summary h2 { font-size: .95rem; margin: 0; }
-.explain { color: var(--ink-soft); font-size: .82rem; margin: .6rem 1rem; }
-
-.connrow {
-    display: flex; align-items: center; gap: .7rem; flex-wrap: wrap;
-    padding: .4rem 1rem; border-top: 1px solid var(--line);
-}
-.connrow-name { font-weight: 600; }
-.conn-form { display: flex; gap: .5rem; flex-wrap: wrap; padding: .7rem 1rem; }
-.conn-form input, .conn-form select {
-    font: inherit; border: 1px solid var(--line); border-radius: 8px; padding: .3rem .5rem;
-}
-.conn-token {
-    margin: 0 1rem .8rem; padding: .5rem .8rem; border-radius: 8px;
-    background: var(--warn-bg); border: 1px solid #e8d48e; font-size: .85rem;
-}
-.conn-token code { font-family: var(--mono); }
+details.card summary::-webkit-details-marker { display: none; }
+details.card summary::before { content: "▸"; color: var(--ink-soft); }
+details.card[open] summary::before { content: "▾"; }
+details.card summary h2 { font-size: .95rem; margin: 0; }
+.daemon-log summary .btn { margin-left: auto; }
 
 /* ===== Daemon log / installer output ===== */
 

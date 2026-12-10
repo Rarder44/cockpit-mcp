@@ -88,13 +88,19 @@ class Handler(BaseHTTPRequestHandler):
         if not token:
             token = self.headers.get("X-MCP-Token") or ""
 
-        if not cfg.get("require_token"):
-            return cfg["default_tier"], cfg["default_mode"], "default"
+        # The system token (issue 24) comes first: it is the one the page shows, and it grants
+        # whatever tier/mode the page's settings bar currently holds.
+        sys_tok = db.get_setting(self.server.ctx["con"], "system_token")
+        if sys_tok and token == sys_tok:
+            return cfg["default_tier"], cfg["default_mode"], "system"
 
         conn = db.lookup_token(self.server.ctx["con"], token)
-        if conn is None:
-            return None
-        return conn["tier"], conn["mode"], conn["name"]
+        if conn is not None:
+            return conn["tier"], conn["mode"], conn["name"]
+
+        if not cfg.get("require_token"):
+            return cfg["default_tier"], cfg["default_mode"], "default"
+        return None
 
     def do_POST(self):
         if self.path.rstrip("/") not in ("/mcp", ""):

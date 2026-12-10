@@ -19,6 +19,13 @@
             <h1>MCP</h1>
             <span class="sub">model commands, watched by a human</span>
         </div>
+        <!-- The one Bearer token of this system (issue 24): shown so it can be copied into the
+             MCP client, regenerable with the little button. -->
+        <div class="tokenbox" title="Your MCP servers authenticate with this token (Bearer)">
+            <input id="token-input" type="text" readonly class="token-input" placeholder="token loading…">
+            <button id="token-copy" type="button" class="btn btn-ghost" title="Copy the token">&#10697;</button>
+            <button id="token-regen" type="button" class="btn btn-ghost" title="Regenerate: the old token stops working">&#8635;</button>
+        </div>
         <div class="tools">
             <input type="search" id="search" class="search" placeholder="Filter commands…">
             <button id="refresh" type="button" class="btn btn-ghost" title="Reload the history">Reload</button>
@@ -27,11 +34,32 @@
         </div>
     </header>
 
-    <!-- The state banner: default tier/mode, and the install offer when the daemon is down. -->
-    <div id="banner" class="banner banner-unknown">connecting to the daemon&hellip;</div>
+    <!-- Only for things that need the operator: daemon down (install offer), missing runtime.
+         Hidden the moment the daemon answers. -->
+    <div id="banner" class="banner banner-down" hidden></div>
 
     <!-- Update banner: shown only when the GitHub repo has a newer release. -->
     <div id="update-banner" class="update-banner" hidden></div>
+
+    <!-- The system settings (issue 24): tier and mode belong to the whole daemon, not to a client.
+         Changing a dropdown is saved by the daemon immediately. -->
+    <div class="settingsbar">
+        <label class="set">tier
+            <select id="set-tier">
+                <option value="read_only">read_only</option>
+                <option value="user">user</option>
+                <option value="admin">admin</option>
+            </select>
+        </label>
+        <span class="hint">what a command may touch</span>
+        <label class="set">mode
+            <select id="set-mode">
+                <option value="approval">approval</option>
+                <option value="auto">auto</option>
+            </select>
+        </label>
+        <span class="hint">whether each command asks you first</span>
+    </div>
 
     <main>
         <!-- ===== The centre of the page: every command, newest pinned to the bottom ===== -->
@@ -63,44 +91,15 @@
             <div id="approval-list"></div>
         </section>
 
-        <!-- ===== MCP clients: registration lives at the bottom, out of the way ===== -->
-        <details class="card clients">
+        <!-- ===== The daemon's own log: compact (collapsed) by default ===== -->
+        <details class="card daemon-log">
             <summary>
-                <h2>MCP clients</h2>
-                <span class="count hint">who may connect, and with what privilege</span>
-            </summary>
-            <p class="explain">
-                Commands are stateless: any number of MCP servers may connect at the same time
-                without stepping on each other. A client registers here with a <b>name</b> (just a
-                label for you) and gets a <b>token</b> it must present; the token decides its
-                <b>tier</b> (what it may touch) and <b>mode</b> (whether you approve each command).
-            </p>
-            <div id="conn-list"></div>
-            <form id="conn-form" class="conn-form">
-                <input type="text" id="conn-name" placeholder="name" required>
-                <select id="conn-tier">
-                    <option value="read_only">read_only</option>
-                    <option value="user">user</option>
-                    <option value="admin">admin</option>
-                </select>
-                <select id="conn-mode">
-                    <option value="approval">approval</option>
-                    <option value="auto">auto</option>
-                </select>
-                <button type="submit" class="btn btn-primary">Register</button>
-            </form>
-            <!-- A new token appears here exactly once. It is never stored, so it cannot be shown again. -->
-            <p id="conn-token" class="conn-token" hidden></p>
-        </details>
-
-        <!-- ===== The daemon's own log, so errors never need ssh ===== -->
-        <section class="card">
-            <div class="card-head">
                 <h2>Daemon log</h2>
+                <span class="count hint">compact by default</span>
                 <button id="log-refresh" type="button" class="btn btn-ghost">Refresh</button>
-            </div>
+            </summary>
             <pre id="log-body" class="log-body">loading&hellip;</pre>
-        </section>
+        </details>
     </main>
 
     <!-- Output of the installer, shown only when the operator asked for it. -->
