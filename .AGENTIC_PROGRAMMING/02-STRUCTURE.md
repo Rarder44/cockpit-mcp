@@ -73,6 +73,7 @@ The Cockpit page. No build step — copy the directory and it works.
 | `generate_install.sh` | Builds the release artifacts in `dist/`: `install.sh` (pure installer, only its VERSION/REPO lines change per release) and `cockpit-mcp-vN.zip` (plugin + daemon + config, VERSION/UPDATE_REPO injected). Port of cockpit-avahi's tool. `bash tools/generate_install.sh [-V N] [-R owner/repo]` |
 | `remote.env` / `remote.env.example` | Credentials for the remote test/probe scripts (HOST/PORT/USER/PASS). The real `remote.env` is gitignored; the example is the template to copy. |
 | `remote-status.sh` | Runs a command on the target as root for diagnostics (default: cockpit-mcp service status + journal). `tools/remote-status.sh "systemctl status cockpit-mcp"` |
+| `ssh-run.py` | sshpass substitute (no sshpass on this box): runs a command over ssh feeding the password from `tools/remote.env` via a pty. `python3 tools/ssh-run.py "hostname"` (issue 35) |
 
 ## `.github/workflows/`
 
