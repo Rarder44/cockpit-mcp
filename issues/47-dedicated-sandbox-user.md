@@ -39,3 +39,20 @@ confined to a directory the model owns.
 6. [x] docs: README, 02-STRUCTURE
 7. [ ] commit+push, operator updates, live verify as the user tier: uid = cockpit-mcp's uid,
       /home/cockpit-mcp writable, /home/neo NOT writable
+## Follow-up 1 (v35): containerd mask broke the user tier start
+The issue-46 mask sat in the shared argv section; under the tier's unprivileged account bwrap
+failed with "Can't mkdir parents for /run/containerd/containerd.sock: Permission denied".
+Scoped to read_only (commit 789e372). The user tier's tmpfs punches (issue 45) work fine
+unprivileged - verified live: /run/cockpit-mcp empty inside the user sandbox.
+
+## Follow-up 2 (v36): the account got the crontab primary group
+Live measurement after v35: uid=997(cockpit-mcp) but gid=997(crontab) - useradd -r without an
+explicit group collided with the existing crontab GID, and /var/spool/cron/crontabs is
+drwx-wx--T root:crontab. The tier's ro / bind stops any write to it (EROFS), so it is not
+exploitable as shipped, but the gid must not be there. install.sh now creates the account's own
+group first (groupadd -r / addgroup -S) and repairs an existing account whose primary group is
+wrong (usermod -g).
+
+## Live verification (user tier, v35)
+own home writable; /home/neo NOT writable; docker.sock connect blocked; /run/cockpit-mcp punched
+empty. Pending after v36: gid = cockpit-mcp.

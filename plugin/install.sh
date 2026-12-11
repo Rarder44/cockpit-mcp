@@ -161,13 +161,33 @@ echo "--- sandbox user (issue 47)"
 # writable place, so the model cannot touch the operator's personal files.
 SANDBOX_USER=cockpit-mcp
 SANDBOX_HOME=/home/cockpit-mcp
+# The account needs its OWN group first: measured on the live host, useradd -r without an
+# explicit group gave it the crontab gid (GID collision), and /var/spool/cron/crontabs is
+# group-writable for crontab. The tier's ro / stops writes anyway, but the gid must not be there.
+if ! getent group "$SANDBOX_USER" >/dev/null 2>&1; then
+    if command -v groupadd >/dev/null 2>&1; then
+        run "create group $SANDBOX_USER" groupadd -r "$SANDBOX_USER"
+    elif command -v addgroup >/dev/null 2>&1; then
+        run "create group $SANDBOX_USER" addgroup -S "$SANDBOX_USER"
+    else
+        note "no groupadd/addgroup on this host: create the $SANDBOX_USER group by hand"
+    fi
+fi
 if id -u "$SANDBOX_USER" >/dev/null 2>&1; then
     note "$SANDBOX_USER already exists"
+    # repair a wrong primary group (the live host's account got crontab by collision)
+    if [ "$(id -gn "$SANDBOX_USER" 2>/dev/null)" != "$SANDBOX_USER" ] \
+       && command -v usermod >/dev/null 2>&1 \
+       && getent group "$SANDBOX_USER" >/dev/null 2>&1; then
+        run "fix $SANDBOX_USER primary group" usermod -g "$SANDBOX_USER" "$SANDBOX_USER"
+    fi
 elif command -v useradd >/dev/null 2>&1; then
-    run "create $SANDBOX_USER" useradd -r -m -d "$SANDBOX_HOME" -s /usr/sbin/nologin "$SANDBOX_USER"
+    run "create $SANDBOX_USER" useradd -r -m -d "$SANDBOX_HOME" -s /usr/sbin/nologin \
+        -g "$SANDBOX_USER" "$SANDBOX_USER"
 elif command -v adduser >/dev/null 2>&1; then
     # busybox adduser: -S system, -D no password, -H no home; the home is created below anyway
-    run "create $SANDBOX_USER" adduser -S -D -H -s /usr/sbin/nologin "$SANDBOX_USER"
+    run "create $SANDBOX_USER" adduser -S -D -H -s /usr/sbin/nologin \
+        -G "$SANDBOX_USER" "$SANDBOX_USER"
 else
     note "no useradd/adduser on this host: create $SANDBOX_USER by hand"
 fi
