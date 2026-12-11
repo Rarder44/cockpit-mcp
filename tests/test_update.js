@@ -102,7 +102,7 @@ async function main() {
     // issue 32: while the installer runs the button is blue "installing" + spinning gear
     check("the button says installing with a spinning gear while installing",
           /installing/.test(get("btn-check-ver").innerHTML)
-              && /spin/.test(get("btn-check-ver").innerHTML)
+              && /spinner/.test(get("btn-check-ver").innerHTML)
               && /upd-new/.test(get("btn-check-ver").className),
           get("btn-check-ver").innerHTML + " / " + get("btn-check-ver").className);
     await new Promise(function (r) { setTimeout(r, 10); });

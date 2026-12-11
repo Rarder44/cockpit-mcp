@@ -116,8 +116,13 @@ body {
 .upd-new { background: var(--accent); border-color: var(--accent); color: #fff; }
 .upd-new:hover { border-color: var(--accent); color: #fff; filter: brightness(1.08); }
 
-/* The spinning gear inside the button while the update installs (issue 32). */
-.spin { display: inline-block; animation: spin 1s linear infinite; font-size: .9em; }
+/* The classic loading spinner inside the button while the update installs (issue 32, circle
+   instead of the gear of issue 34): a ring with one open quarter, spinning around itself. */
+.spinner {
+    display: inline-block; width: .8em; height: .8em; border-radius: 50%;
+    border: 2px solid rgba(255, 255, 255, .35); border-top-color: #fff;
+    animation: spin 1s linear infinite; vertical-align: -1px;
+}
 @keyframes spin { to { transform: rotate(360deg); } }
 
 /* ===== Banner ===== */

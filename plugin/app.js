@@ -188,7 +188,7 @@ function renderUpdate() {
     if (installing) {
         // Issue 32: resta blu (e' ancora il pulsante dell'aggiornamento) ma dice "installing"
         // con un ingranaggio che gira. Gli altri stati non hanno la parola durante l'install.
-        btn.innerHTML = 'installing <span class="spin">&#9881;</span>';
+        btn.innerHTML = 'installing <span class="spinner"></span>';
         btn.className = "btn btn-ver upd-new";
         title = "Installing the update…";
     } else if (update) {
