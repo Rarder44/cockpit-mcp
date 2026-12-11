@@ -60,25 +60,29 @@ body {
 /* The MCP address next to the token (issue 25): paste it into the LLM client. */
 .addrbox { display: flex; align-items: center; gap: .3rem; flex: 0 1 15rem; min-width: 10rem; }
 
-/* The settings bar under the top bar: the two system dropdowns with a short description. */
-.settingsbar {
-    display: flex; align-items: center; gap: .6rem; flex-wrap: wrap;
-    background: var(--card); border-bottom: 1px solid var(--line);
-    padding: .45rem 1rem; font-size: .82rem;
+/* The settings side menu beside the Commands card (issue 29): a narrow column of stacked
+   controls. Wraps below the card on narrow screens. */
+.main-row { display: flex; align-items: flex-start; gap: .9rem; }
+.main-row > .card { flex: 1; min-width: 0; }
+.side-menu {
+    flex: 0 0 14rem; display: flex; flex-direction: column; gap: .3rem;
+    padding: 0 0 .7rem; position: sticky; top: 3.6rem; /* under the sticky top bar */
 }
-.settingsbar .set { display: flex; align-items: center; gap: .4rem; font-weight: 600; }
-.settingsbar select {
-    font: inherit; border: 1px solid var(--line); border-radius: 8px;
+.side-menu .set { display: flex; flex-direction: column; gap: .2rem; font-weight: 600; padding: 0 .8rem; }
+.side-menu select {
+    font: inherit; width: 100%; border: 1px solid var(--line); border-radius: 8px;
     padding: .25rem .4rem; background: var(--card);
 }
-.settingsbar .hint { color: var(--ink-soft); margin-right: .8rem; }
+.side-menu .hint { color: var(--ink-soft); font-size: .74rem; padding: 0 .8rem; }
+
+@media (max-width: 60rem) { .main-row { flex-direction: column; } .side-menu { position: static; flex-basis: auto; align-self: stretch; } }
 
 /* The Docker/Podman switch and the danger line under it (issue 27). The checkbox and its warning
    stack in a column so the warning sits right below the box, as asked. */
 .docker-set { display: flex; flex-direction: column; gap: .15rem; }
 .docker-set .set { font-weight: 600; }
 .docker-set input[type=checkbox] { margin-right: .25rem; }
-.danger-warn { color: var(--bad); font-size: .72rem; font-weight: 600; max-width: 22rem; }
+.danger-warn { color: var(--bad); font-size: .72rem; font-weight: 600; max-width: 22rem; padding: 0 .8rem; }
 
 .tools { display: flex; align-items: center; gap: .5rem; }
 .search {

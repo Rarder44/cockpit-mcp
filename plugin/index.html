@@ -47,36 +47,10 @@
     <!-- Update banner: shown only when the GitHub repo has a newer release. -->
     <div id="update-banner" class="update-banner" hidden></div>
 
-    <!-- The system settings (issue 24): tier and mode belong to the whole daemon, not to a client.
-         Changing a dropdown is saved by the daemon immediately. -->
-    <div class="settingsbar">
-        <label class="set">tier
-            <select id="set-tier">
-                <option value="read_only">read_only</option>
-                <option value="user">user</option>
-                <option value="admin">admin</option>
-            </select>
-        </label>
-        <span class="hint">what a command may touch</span>
-        <label class="set">mode
-            <select id="set-mode">
-                <option value="approval">approval</option>
-                <option value="auto">auto</option>
-            </select>
-        </label>
-        <span class="hint">whether each command asks you first</span>
-        <!-- Container runtime sockets (issue 27): off = hidden from the sandbox, read-only stays safe.
-             On = mounted, and the danger line below appears. One switch covers Docker AND Podman. -->
-        <span class="docker-set">
-            <label class="set" title="When off, Docker and Podman sockets are hidden from the sandbox, so a read-only command cannot run commands inside a container.">
-                <input type="checkbox" id="set-docker"> Docker / Podman
-            </label>
-            <span id="docker-warn" class="danger-warn" hidden>&#9888; warning: Docker and Podman are not mounted read-only &mdash; a read-only command could run commands inside a container</span>
-        </span>
-    </div>
-
     <main>
-        <!-- ===== The centre of the page: every command, newest pinned to the bottom ===== -->
+        <!-- ===== Commands + the settings side menu beside them (issue 29) ===== -->
+        <div class="main-row">
+
         <section class="card">
             <div class="card-head">
                 <h2>Commands</h2>
@@ -95,6 +69,38 @@
                 </div>
             </div>
         </section>
+
+        <!-- The system settings (issue 24, moved into this side menu by issue 29): tier and mode
+             belong to the whole daemon, not to a client. Changing a dropdown is saved by the
+             daemon immediately. -->
+        <aside class="card side-menu">
+            <div class="card-head"><h2>Settings</h2></div>
+            <label class="set">tier
+                <select id="set-tier">
+                    <option value="read_only">read_only</option>
+                    <option value="user">user</option>
+                    <option value="admin">admin</option>
+                </select>
+            </label>
+            <span class="hint">what a command may touch</span>
+            <label class="set">mode
+                <select id="set-mode">
+                    <option value="approval">approval</option>
+                    <option value="auto">auto</option>
+                </select>
+            </label>
+            <span class="hint">whether each command asks you first</span>
+            <!-- Container runtime sockets (issue 27): off = hidden from the sandbox, read-only stays safe.
+                 On = mounted, and the danger line below appears. One switch covers Docker AND Podman. -->
+            <span class="docker-set">
+                <label class="set" title="When off, Docker and Podman sockets are hidden from the sandbox, so a read-only command cannot run commands inside a container.">
+                    <input type="checkbox" id="set-docker"> Docker / Podman
+                </label>
+                <span id="docker-warn" class="danger-warn" hidden>&#9888; warning: Docker and Podman are not mounted read-only &mdash; a read-only command could run commands inside a container</span>
+            </span>
+        </aside>
+
+        </div><!-- /.main-row -->
 
         <!-- ===== Incoming commands that wait for a human, below the table ===== -->
         <section id="approvals" class="card approvals" hidden>
