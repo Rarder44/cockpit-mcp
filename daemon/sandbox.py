@@ -31,7 +31,10 @@ from . import docker_ro_proxy
 
 # Live interfaces rather than files. A read-only mount has been shown not to stop unix socket
 # connect(), so the system bus has to be hidden, not merely made read-only.
-HIDE_SOCKETS = ("/run/dbus",)
+# /run/cockpit-mcp (issue 45): the daemon's control socket exposes the Bearer token, set_settings,
+# approve/reject and delete WITHOUT authentication, and docker-ro.sock sits in the same directory.
+# The sandboxed commands have no legitimate need for it; the page connects from the host side.
+HIDE_SOCKETS = ("/run/dbus", "/run/cockpit-mcp")
 
 # The capability that lets root signal any process. Dropping it costs nothing: reads need
 # CAP_DAC_READ_SEARCH, which stays. Measured in issue 07.
@@ -160,6 +163,9 @@ def build(argv, tier, cfg, uid=None):
         return base + [capsh, "--drop=" + ",".join(DROP_CAPS), "--", "-c", inner]
 
     if tier == "user":
+        # the same punches as read_only (issue 45): connect() on a unix socket is not a file
+        # write, so uid restriction alone does not hide /run/dbus or the control socket.
+        base += _punches()
         home = cfg.get("user_home")
         if home and os.path.isdir(home):
             base += ["--bind", home, home]

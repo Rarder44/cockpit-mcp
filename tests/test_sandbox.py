@@ -217,5 +217,23 @@ else:
         if made_fake and os.path.exists(DOCKER_SOCK):
             os.unlink(DOCKER_SOCK)
 
+print("=== read_only/user: the daemon's control socket directory is punched (issue 45)")
+# The control socket exposes token/set_settings/approve/delete without authentication, and the
+# sandboxed commands have no need for it. Inside the sandbox the directory must be empty.
+if not (IS_ROOT and HAVE_BWRAP):
+    skip("control-socket punch", "needs root and bwrap")
+elif not os.path.isdir("/run/cockpit-mcp"):
+    skip("control-socket punch", "no /run/cockpit-mcp on this host (daemon not installed here)")
+else:
+    r = executor.run(["/bin/sh", "-c", "ls -A /run/cockpit-mcp | wc -l"], tier="read_only", cfg=CFG)
+    check("read_only sees an empty /run/cockpit-mcp", r.output.strip() == "0", r.output)
+    if shutil.which("setpriv"):
+        smoke = executor.run(["/bin/sh", "-c", "echo ok"], tier="user", cfg=CFG)
+        if smoke.exit_code != 0 or smoke.output.strip() != "ok":
+            skip("user-tier punch", f"the user tier cannot start on this host: {smoke.output.strip()[:80]}")
+        else:
+            r = executor.run(["/bin/sh", "-c", "ls -A /run/cockpit-mcp | wc -l"], tier="user", cfg=CFG)
+            check("user sees an empty /run/cockpit-mcp", r.output.strip() == "0", r.output)
+
 print(f"\nSUMMARY: {passed} passed, {failed} failed, {skipped} skipped")
 sys.exit(1 if failed else 0)

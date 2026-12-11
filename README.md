@@ -27,7 +27,9 @@ external LLM  --MCP-->  daemon (systemd service)  <--unix socket--  Cockpit page
   enabled, the sandbox's `/run/docker.sock` is not the real socket but a **read-only proxy** owned
   by the daemon (issue 44): GET requests on an allowlist (ps, images, logs, inspect, events, …)
   are relayed, everything else gets a 403 without reaching Docker, and pipelined smuggle attempts
-  are dropped. Your own `docker` CLI on the host is unaffected.
+  are dropped. Your own `docker` CLI on the host is unaffected. The daemon's own control socket
+  directory is punched inside every sandbox (issue 45): it carries the Bearer token and the
+  approve/reject controls without authentication, and sandboxed commands have no need for it.
 - **Two execution modes.** `auto` runs commands immediately. `approval` parks each one until a human
   decides on the page, with an optional typed reason that goes back to the model verbatim.
 - **A complete history.** Every command, its arguments, tier, mode, decision, exit code and output,
