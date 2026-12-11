@@ -322,6 +322,14 @@ function onLine(text) {
         // swallow every approval.
         if (msg.event === "pending") { pending[msg.id] = msg; render(); }
         else if (msg.event === "resolved") { delete pending[msg.id]; render(); load(); }
+        // issue 39: the command has finished running. "resolved" only said WHEN it was decided;
+        // this is when the row carries its final exit code and output. Drop the cached detail so
+        // an expanded row refetches, then re-read the history.
+        else if (msg.event === "done") {
+            delete detailData[msg.id];
+            delete detailRequested[msg.id];
+            load();
+        }
         // the answer to the connect-time {cmd:"pending"} (issue 36): same calls shape as recent,
         // but it fills the approvals map, not the history table - so it must come first.
         else if (msg.kind === "pending") {

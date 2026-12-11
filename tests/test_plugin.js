@@ -223,6 +223,23 @@ check("the output shows without another click", /operator/.test(get("calls").inn
       get("calls").innerHTML);
 fire("message", JSON.stringify({ event: "resolved", id: 21, decision: "approved" }));
 
+console.log("=== a finished command updates the Result chip without a reload (issue 39)");
+clearSent();
+fire("message", JSON.stringify({ event: "pending", id: 31, argv: ["id"], tier: "read_only" }));
+fire("message", JSON.stringify({ event: "resolved", id: 31, decision: "approved" }));
+// the decision alone must NOT refresh the row as if it were final: the command runs after that
+fire("message", JSON.stringify({ calls: [{ id: 31, argv: ["id"], tier: "read_only",
+    mode: "approval", approval: "approved", exit_code: null, output_bytes: 0 }] }));
+check("right after the decision the row still says no result",
+      /no result/.test(get("calls").innerHTML), get("calls").innerHTML);
+fire("message", JSON.stringify({ event: "done", id: 31 }));
+check("the done event re-reads the history", sent.some(function (m) { return m.cmd === "recent"; }),
+      sent);
+fire("message", JSON.stringify({ calls: [{ id: 31, argv: ["id"], tier: "read_only",
+    mode: "approval", approval: "approved", exit_code: 0, output_bytes: 12 }] }));
+check("the chip now shows the exit code", /exit 0/.test(get("calls").innerHTML),
+      get("calls").innerHTML);
+
 console.log("=== resolved events clean up and refresh");
 clearSent();
 // 8 and 9 are still parked from the approve-all/deny-all section above: all three resolve now.

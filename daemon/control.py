@@ -19,9 +19,10 @@ uses for podman.socket) and speaks one JSON object per line: a request in, a res
     {"cmd": "add_connection", "name": "...", "tier": "...", "mode": "..."}
     {"cmd": "revoke_connection", "id": 3}
 
-`watch` exists so the page does not poll: the daemon pushes "pending" and "resolved" events as they
-happen. cockpit issue #12580 warns that a chatty stream channel can get stuck, so events carry ids
-and the page fetches any body it needs with "get".
+`watch` exists so the page does not poll: the daemon pushes "pending", "resolved" (decision made)
+and "done" (the row is final, carries its exit code) events as they happen. cockpit issue #12580
+warns that a chatty stream channel can get stuck, so events carry ids and the page fetches any
+body it needs with "get".
 """
 import json
 import os

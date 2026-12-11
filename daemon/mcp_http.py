@@ -10,7 +10,7 @@ working. If it sends nothing we answer with our own.
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import approval, db, executor
+from . import approval, control, db, executor
 
 PROTOCOL_VERSION = "2025-06-18"
 SERVER_INFO = {"name": "cockpit-mcp", "title": "Cockpit MCP", "version": "0.1.0"}
@@ -186,6 +186,8 @@ class Handler(BaseHTTPRequestHandler):
             text = f"{what}. Reason given: {reason}" if reason else what
             db.finish(ctx["con"], row_id, 77, text, 0, ctx["cfg"]["max_output_bytes"],
                       approval=decision, reason=reason)
+            # issue 39: the row is final — tell the page so the Result chip is not stale.
+            control.broadcast({"event": "done", "id": row_id})
             self._rpc(200, {"content": [{"type": "text", "text": json.dumps(
                 {"call_id": row_id, "decision": decision, "output": text}, ensure_ascii=False)}],
                 "isError": True}, msg_id)
@@ -195,6 +197,9 @@ class Handler(BaseHTTPRequestHandler):
                            tier=tier, cfg=ctx["cfg"], uid=ctx["cfg"].get("user_uid"))
         db.finish(ctx["con"], row_id, res.exit_code, res.output, res.duration_ms,
                   ctx["cfg"]["max_output_bytes"], approval=decision)
+        # issue 39: the command has run; push the finished row to the page instead of waiting for
+        # a manual reload. "resolved" fired at decision time, BEFORE this ran.
+        control.broadcast({"event": "done", "id": row_id})
 
         payload = {
             "exit_code": res.exit_code,
