@@ -173,7 +173,10 @@ WorkingDirectory=/usr/share/cockpit-mcp-daemon
 Restart=on-failure
 # The daemon binds a loopback port and a unix socket; it does not need more than this.
 NoNewPrivileges=no
-ProtectHome=read-only
+# NOTE: no ProtectHome here on purpose. ProtectHome=read-only ro-binds /home and /root in the
+# daemon's mount namespace; bwrap copies that tree into every sandbox, and the user tier's
+# --bind /home /home then copies the ro flag (issues/43-user-tier-home-blocked-by-protecthome.md).
+# The sandbox recipe is the security boundary, not ProtectHome.
 
 [Install]
 WantedBy=multi-user.target
