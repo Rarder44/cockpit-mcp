@@ -74,6 +74,7 @@ The Cockpit page. No build step — copy the directory and it works.
 | `remote.env` / `remote.env.example` | Credentials for the remote test/probe scripts (HOST/PORT/USER/PASS). The real `remote.env` is gitignored; the example is the template to copy. |
 | `remote-status.sh` | Runs a command on the target as root for diagnostics (default: cockpit-mcp service status + journal). `tools/remote-status.sh "systemctl status cockpit-mcp"` |
 | `ssh-run.py` | sshpass substitute (no sshpass on this box): runs a command over ssh feeding the password from `tools/remote.env` via a pty. `python3 tools/ssh-run.py "hostname"` (issue 35) |
+| `mcp-timing-test.py` | Launches K MCP commands at once and measures each answer time mechanically, token read from the local db. `python3 tools/mcp-timing-test.py` on the Cockpit host (approval-latency audit) |
 
 ## `.github/workflows/`
 
