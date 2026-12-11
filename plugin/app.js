@@ -28,6 +28,7 @@ var INSTALL_CANDIDATES = [
 var chan = null;
 var update = null;       // {available, installed, latest, url} — c'e' una release nuova
 var checkStatus = null;  // {text} or {error} — il pulsante "Updates" porta lo stato (issue 25)
+var installing = false;  // true mentre l'installer gira: il pulsante dice "installing" con l'ingranaggio (issue 32)
 var UPDATE_CACHE = "/tmp/cockpit-mcp-update-latest.sh";
 var UPDATE_CHECK_TIMEOUT = 15000;  // ms: oltre questo il check e' "appeso", non attende per sempre
 var calls = [];          // newest first
@@ -184,7 +185,13 @@ function renderUpdate() {
     // il blu e' l'invito a cliccare di nuovo per installare). Gli errori vanno nel title.
     var btn = $("btn-check-ver");
     var title = "Check for updates now";
-    if (update) {
+    if (installing) {
+        // Issue 32: resta blu (e' ancora il pulsante dell'aggiornamento) ma dice "installing"
+        // con un ingranaggio che gira. Gli altri stati non hanno la parola durante l'install.
+        btn.innerHTML = 'installing <span class="spin">&#9881;</span>';
+        btn.className = "btn btn-ver upd-new";
+        title = "Installing the update…";
+    } else if (update) {
         btn.textContent = "Install update v" + update.latest;
         btn.className = "btn btn-ver upd-new";
         title = "New version " + update.latest + " (installed " + update.installed
@@ -264,7 +271,8 @@ function checkUpdate() {
 function installUpdate() {
     if (!update || !update.url) return;
     console.log("[update] install: " + update.url);
-    checkStatus = { text: "installing…" };
+    // Lo stato "installing" vive nel pulsante stesso (issue 32), non nel checkStatus.
+    installing = true;
     renderUpdate();
     // NOTA: il file scaricato e' in /tmp (scrivibile dall'utente) e viene eseguito come root.
     // Stesso modello di fiducia del pulsante Install esistente: chi controlla /tmp controlla
@@ -279,6 +287,7 @@ function installUpdate() {
             console.log("[update] installer output: " + String(out).slice(0, 400));
             update = null;
             checkStatus = null;
+            installing = false;
             renderUpdate();
             showInstallLog(out, true);
             // L'installer ha riavviato il daemon: riconnetti come fa doInstall.
@@ -287,6 +296,7 @@ function installUpdate() {
         })
         .catch(function (err) {
             console.warn("[update] install failed:", err);
+            installing = false;
             checkStatus = { error: "Update failed: " + (err.message || err) };
             renderUpdate();
             showInstallLog("update install failed (download or run of " + UPDATE_CACHE

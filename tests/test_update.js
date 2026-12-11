@@ -99,6 +99,12 @@ async function main() {
     spawns.length = 0; spawnOpts.length = 0;
     // il pulsante e' ora sia check sia install: si ri-clicca (issue 30)
     get("btn-check-ver").fire("click");
+    // issue 32: while the installer runs the button is blue "installing" + spinning gear
+    check("the button says installing with a spinning gear while installing",
+          /installing/.test(get("btn-check-ver").innerHTML)
+              && /spin/.test(get("btn-check-ver").innerHTML)
+              && /upd-new/.test(get("btn-check-ver").className),
+          get("btn-check-ver").innerHTML + " / " + get("btn-check-ver").className);
     await new Promise(function (r) { setTimeout(r, 10); });
     check("it downloaded to the cache file",
           spawns[0][0] === "curl" && spawns[0][2] === "https://example.test/install.sh"
