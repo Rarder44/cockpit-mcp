@@ -27,6 +27,8 @@ import shlex
 import shutil
 import sys
 
+from . import docker_ro_proxy
+
 # Live interfaces rather than files. A read-only mount has been shown not to stop unix socket
 # connect(), so the system bus has to be hidden, not merely made read-only.
 HIDE_SOCKETS = ("/run/dbus",)
@@ -131,8 +133,16 @@ def build(argv, tier, cfg, uid=None):
 
     # issue 27: unless the operator enabled container sockets on the page, hide the Docker/Podman
     # runtime sockets so read_only/user cannot reach them and escape through a container.
+    # issue 44: when enabled, the sandbox's docker.sock is the READ-ONLY PROXY, never the real
+    # socket. Fail-closed: if the proxy is not running, mask instead of exposing the real thing.
     if not cfg.get("expose_container_sockets"):
         base += _container_socket_masks()
+    elif os.path.exists(DOCKER_SOCK):
+        ro = docker_ro_proxy.sock_path(cfg)
+        if os.path.exists(ro):
+            base += ["--dev-bind", ro, DOCKER_SOCK]
+        else:
+            base += ["--dev-bind", "/dev/null", DOCKER_SOCK]
 
     if tier == "read_only":
         # host pids must not be signalable: see the --unshare-pid note in the module docstring

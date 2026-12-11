@@ -13,7 +13,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from daemon import executor, sandbox  # noqa: E402
+from daemon import docker_ro_proxy, executor, sandbox  # noqa: E402
 
 passed = failed = skipped = 0
 
@@ -37,7 +37,8 @@ def skip(name, why):
 
 CFG = {"command_timeout_sec": 10, "max_output_bytes": 65536, "writable_paths": ["/tmp"],
        "bwrap_path": "bwrap", "drop_caps": True, "unshare_net": False,
-       "user_uid": 65534, "user_home": "/tmp"}
+       "user_uid": 65534, "user_home": "/tmp",
+       "socket_path": "/tmp/cockpit-mcp-proxy-test/daemon.sock"}
 IS_ROOT = os.geteuid() == 0
 HAVE_BWRAP = shutil.which("bwrap") is not None
 
@@ -66,17 +67,26 @@ with tempfile.TemporaryDirectory() as td:
     finally:
         sandbox.DOCKER_SOCK = saved
 if HAVE_BWRAP:
-    # the mask argv must reach the built sandbox, and only when disabled. What "disabled" puts in
-    # depends on whether a socket is actually on this host, so branch on that.
-    off = sandbox.build(["echo"], "read_only", dict(CFG))
-    on = sandbox.build(["echo"], "read_only", dict(CFG, expose_container_sockets=True))
-    check("enabled never masks the docker socket", "--dev-bind" not in on, on)
-    if os.path.exists(sandbox.DOCKER_SOCK):
-        check("disabled masks the docker socket that is present", "--dev-bind" in off, off)
-    else:
-        check("disabled adds no docker mask when none is present", "--dev-bind" not in off, off)
+    # the argv that comes out of "enabled" must bind the read-only PROXY over the socket path,
+    # never the real socket (issue 44). The builder only checks the proxy file's existence, so a
+    # plain file is enough for this argv-level check.
+    os.makedirs(os.path.dirname(CFG["socket_path"]), exist_ok=True)
+    fake_proxy = docker_ro_proxy.sock_path(CFG)
+    open(fake_proxy, "w").close()
+    try:
+        on = sandbox.build(["echo"], "read_only", dict(CFG, expose_container_sockets=True))
+        off = sandbox.build(["echo"], "read_only", dict(CFG))
+        if os.path.exists(sandbox.DOCKER_SOCK):
+            check("enabled binds the read-only proxy over the docker socket",
+                  fake_proxy in on and on[on.index(fake_proxy) + 1] == sandbox.DOCKER_SOCK, on)
+            check("disabled masks the docker socket that is present", "--dev-bind" in off, off)
+        else:
+            check("enabled adds no docker argv when no socket is present", "--dev-bind" not in on, on)
+            check("disabled adds no docker mask when none is present", "--dev-bind" not in off, off)
+    finally:
+        os.unlink(fake_proxy)
 else:
-    skip("the mask argv reaches the sandbox", "bwrap is not installed here")
+    skip("the proxy argv reaches the sandbox", "bwrap is not installed here")
 
 if not HAVE_BWRAP:
     skip("the read_only argv", "bwrap is not installed here")
@@ -169,9 +179,11 @@ check("arguments with quotes and spaces arrive intact", r.output == "a b'c\"d", 
 
 print("=== read_only: the Docker socket is hidden when the switch is off (issue 27)")
 # The real threat is reaching the runtime socket, which a ro mount does NOT stop. Prove the sandbox
-# hides it when the switch is off and exposes it when on. We only STAT the socket (test -S), never
-# connect, so this is safe even against a live Docker daemon. If Docker is not running here we stand
-# up a fake socket at the path; if it is, we use the real one and just look at it.
+# hides it when the switch is off, and that when on it sees the read-only PROXY instead of the real
+# socket (issue 44) - including the fail-closed case: proxy dead -> masked, never the real thing.
+# We only STAT the socket (test -S), never connect, so this is safe against a live Docker daemon.
+# If Docker is not running here we stand up a fake socket at the path; if it is, we use the real
+# one and just look at it.
 DOCKER_SOCK = sandbox.DOCKER_SOCK
 if not (IS_ROOT and HAVE_BWRAP):
     skip("docker socket hiding", "needs root and bwrap")
@@ -183,16 +195,23 @@ else:
         srv = _socket.socket(_socket.AF_UNIX)
         srv.bind(DOCKER_SOCK)
         made_fake = True
+    os.makedirs(os.path.dirname(CFG["socket_path"]), exist_ok=True)
+    proxy = docker_ro_proxy.Proxy(docker_ro_proxy.sock_path(CFG), target=DOCKER_SOCK)
     try:
         # exit 0 iff the path is a unix socket, seen from INSIDE the sandbox
         vis = ["test", "-S", DOCKER_SOCK]
         r_on = executor.run(vis, tier="read_only", cfg=dict(CFG, expose_container_sockets=True))
-        check("switch on: the socket is visible inside the sandbox", r_on.exit_code == 0,
+        check("switch on: the read-only proxy is visible inside the sandbox", r_on.exit_code == 0,
               f"exit={r_on.exit_code} out={r_on.output!r}")
+        proxy.close()
+        r_nf = executor.run(vis, tier="read_only", cfg=dict(CFG, expose_container_sockets=True))
+        check("switch on but proxy dead: masked, not the real socket", r_nf.exit_code != 0,
+              f"exit={r_nf.exit_code} out={r_nf.output!r}")
         r_off = executor.run(vis, tier="read_only", cfg=dict(CFG))
         check("switch off: the socket is hidden inside the sandbox", r_off.exit_code != 0,
               f"exit={r_off.exit_code} out={r_off.output!r}")
     finally:
+        proxy.close()
         if srv is not None:
             srv.close()
         if made_fake and os.path.exists(DOCKER_SOCK):

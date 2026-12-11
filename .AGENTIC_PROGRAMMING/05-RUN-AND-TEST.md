@@ -18,6 +18,7 @@ Drive it by hand:
     python3 tests/test_control_socket.py
     python3 tests/test_daemon_log.py   # log tee + log_path config default (issue 20)
     python3 tests/test_sandbox.py          # only meaningful as root
+    python3 tests/test_docker_ro_proxy.py  # the read-only Docker proxy against a fake dockerd
     python3 tests/test_approval.py
     python3 tests/test_identity.py
     python3 tests/test_integration.py

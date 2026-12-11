@@ -8,7 +8,7 @@ import secrets
 import sys
 from datetime import datetime
 
-from . import config, control, db, mcp_http
+from . import config, control, db, docker_ro_proxy, mcp_http
 
 
 # ===== Log file (issue 20) =====
@@ -110,6 +110,15 @@ def main():
         print("[main] SUMMARY: failed (cannot bind control socket)", file=sys.stderr)
         return 1
 
+    # issue 44: the read-only docker relay. Not fatal: if it cannot start, the sandbox masks the
+    # real socket instead (fail-closed, see sandbox.py).
+    dro = None
+    try:
+        dro = docker_ro_proxy.serve(cfg)
+    except OSError as e:
+        print(f"[main] docker-ro proxy not started ({e}); the checkbox will mask instead",
+              file=sys.stderr)
+
     print("[main] stage 5/5 mcp endpoint")
     try:
         httpd = mcp_http.serve(cfg, con)
@@ -143,6 +152,8 @@ def main():
                 os.unlink(cfg["socket_path"])
             except OSError:
                 pass  # already gone
+        if dro is not None:
+            dro.close()
         con.close()
     if logf is not None:
         logf.close()

@@ -23,6 +23,11 @@ external LLM  --MCP-->  daemon (systemd service)  <--unix socket--  Cockpit page
   sandbox gets its own PID namespace so host processes cannot be signalled at all. `user` runs as an
   unprivileged uid with its own home writable.
   `admin` is unsandboxed.
+- **Container sockets stay hidden unless the operator enables them on the page** (issue 27). When
+  enabled, the sandbox's `/run/docker.sock` is not the real socket but a **read-only proxy** owned
+  by the daemon (issue 44): GET requests on an allowlist (ps, images, logs, inspect, events, …)
+  are relayed, everything else gets a 403 without reaching Docker, and pipelined smuggle attempts
+  are dropped. Your own `docker` CLI on the host is unaffected.
 - **Two execution modes.** `auto` runs commands immediately. `approval` parks each one until a human
   decides on the page, with an optional typed reason that goes back to the model verbatim.
 - **A complete history.** Every command, its arguments, tier, mode, decision, exit code and output,

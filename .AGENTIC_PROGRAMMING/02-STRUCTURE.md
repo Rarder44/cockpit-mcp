@@ -23,7 +23,8 @@ The host-side process. Phase 1: MCP endpoint, history, one tool.
 | `executor.py` | `run()` → `Result(exit_code, output, duration_ms)`. Never raises. **Phase 1 runs unsandboxed**; the `tier` argument is already there for phase 2. |
 | `mcp_http.py` | MCP over Streamable HTTP, by hand. Four methods; POST answered with plain JSON, no SSE stream (GET returns 405, which the spec allows). |
 | `control.py` | Unix socket for the Cockpit page, one JSON object per line: `status`, `recent`, `get`, `search`, `pending`, `approve`, `reject`, `connections`, `add_connection`, `revoke_connection`, `watch`. `watch` pushes events so the page never polls. Refuses to start if another daemon already answers on the socket. |
-| `sandbox.py` | Turns a tier into the argv that contains the command. Raises `SandboxError` rather than weakening: no bubblewrap means the read-only tier refuses to run. Hides the Docker/Podman runtime sockets unless the operator enabled them on the page (issue 27). |
+| `sandbox.py` | Turns a tier into the argv that contains the command. Raises `SandboxError` rather than weakening: no bubblewrap means the read-only tier refuses to run. Hides the Docker/Podman runtime sockets unless the operator enabled them on the page (issue 27); when enabled, binds the read-only proxy over `/run/docker.sock` (issue 44). |
+| `docker_ro_proxy.py` | Read-only relay for the exposed Docker socket (issue 44): allowlisted GET/HEAD paths go to the real `/run/docker.sock`, everything else gets 403; one request per connection, pipelined bytes dropped. |
 | `approval.py` | The queue of parked calls, keyed by the history row id. The decision is written to `calls.approval`, so queue and history cannot drift. |
 
 ## `tests/`
@@ -37,6 +38,7 @@ Plain scripts, one feature each, fail fast, no framework. See `05-RUN-AND-TEST.m
 | `test_control_socket.py` | the page can read the history over the unix socket, a second daemon cannot steal the socket, and the socket is connectable by non-root (issue 19) |
 | `test_daemon_log.py` | the daemon tees its output to `[daemon] log_path` (0644) so the page can show it; an old config.ini without the key still loads (issue 20) |
 | `test_sandbox.py` | the tiers contain the command — **needs root** to mean anything |
+| `test_docker_ro_proxy.py` | the read-only Docker proxy: allowlisted GETs relay, writes 403 and never reach the fake dockerd, pipelined smuggle dropped (`python3 tests/test_docker_ro_proxy.py`, no root/docker needed) |
 | `test_approval.py` | park, approve, reject with a reason, timeout |
 | `test_identity.py` | the token decides the tier; two clients, same command, different results |
 | `test_integration.py` | the whole loop against the **real daemon**, no mocks |
