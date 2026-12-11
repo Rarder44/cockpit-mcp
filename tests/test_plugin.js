@@ -206,6 +206,23 @@ get("appr-all-no").fire("click");
 check("deny-all sent reject for every parked id", [7, 8, 9].every(function (id) {
     return sent.some(function (m) { return m.cmd === "reject" && m.id === id; }); }), sent);
 
+console.log("=== a row expanded while pending gets its output once it lands in the history (issue 38)");
+clearSent();
+fire("message", JSON.stringify({ event: "pending", id: 21, argv: ["whoami"], tier: "read_only" }));
+var p21 = { getAttribute: function (k) { return k === "data-act" ? "expand" : "21"; } };
+get("approval-list").listeners.click[0]({ target: { closest: function () { return p21; } } });
+check("expanding a PENDING row sends no get (it is not in the history yet)",
+      !sent.some(function (m) { return m.cmd === "get"; }), sent);
+fire("message", JSON.stringify({ event: "resolved", id: 21, decision: "approved" }));
+fire("message", JSON.stringify({ calls: [{ id: 21, argv: ["whoami"], tier: "read_only",
+    mode: "approval", approval: "approved", exit_code: 0, output_bytes: 5 }] }));
+check("the history render asks for the output of the still-expanded row", sent.some(function (m) {
+    return m.cmd === "get" && m.id === 21; }), sent);
+fire("message", JSON.stringify({ call: { id: 21, argv: ["whoami"], output: "operator" } }));
+check("the output shows without another click", /operator/.test(get("calls").innerHTML),
+      get("calls").innerHTML);
+fire("message", JSON.stringify({ event: "resolved", id: 21, decision: "approved" }));
+
 console.log("=== resolved events clean up and refresh");
 clearSent();
 // 8 and 9 are still parked from the approve-all/deny-all section above: all three resolve now.

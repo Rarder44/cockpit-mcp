@@ -35,6 +35,7 @@ var calls = [];          // newest first
 var pending = {};        // id -> call, the ones waiting for a human
 var reasonFor = {};      // id -> the text typed in the reason box
 var detailData = {};     // id -> the full call (output included), fetched on first expand
+var detailRequested = {}; // id -> the get for it is already in flight or done (issue 38)
 var expanded = {};       // id -> true when its expanded card is open
 var filter = "";
 
@@ -389,6 +390,15 @@ function expCard(c) {
 function renderCalls() {
     // daemon sends newest first; the table is oldest first, newest pinned at the bottom.
     var ordered = calls.slice().reverse();
+    // issue 38: a row expanded WHILE pending joins the history already open, and the expand-click
+    // path never ran for it — ask for its output here, once per row, instead of leaving
+    // "output loading…" on screen forever.
+    calls.forEach(function (c) {
+        if (expanded[c.id] && !detailData[c.id] && !detailRequested[c.id]) {
+            detailRequested[c.id] = true;
+            send({ cmd: "get", id: Number(c.id) });
+        }
+    });
     if (filter) {
         ordered = ordered.filter(function (c) {
             return (c.argv || []).join(" ").toLowerCase().indexOf(filter) >= 0;
@@ -481,6 +491,7 @@ function onRowAction(act, id, btn) {
         calls = calls.filter(function (c) { return String(c.id) !== id; });
         delete expanded[id];
         delete detailData[id];
+        delete detailRequested[id];
         render();
         send({ cmd: "delete", id: Number(id) });
     } else if (act === "copy") {
