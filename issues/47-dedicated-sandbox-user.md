@@ -56,3 +56,11 @@ wrong (usermod -g).
 ## Live verification (user tier, v35)
 own home writable; /home/neo NOT writable; docker.sock connect blocked; /run/cockpit-mcp punched
 empty. Pending after v36: gid = cockpit-mcp.
+
+## Follow-up 3 (v37): the recipe used the uid NUMBER as the group
+After v36 the account was repaired (primary gid 986 = cockpit-mcp group) but the sandbox still
+showed gid=997(crontab): the recipe passes setpriv --regid={uid}, i.e. the uid number as a group
+id, which on this host is the crontab group. config.py now resolves pw_gid alongside pw_uid and
+the user branch passes the account's real primary group; legacy configs (no user_name) keep the
+old uid-as-group behaviour. Tests: test_user_name.py checks the resolved gid and its absence on
+the fallback path.

@@ -89,7 +89,11 @@ def load(path=None):
     if cfg.get("user_name"):
         import pwd
         try:
-            cfg["user_uid"] = pwd.getpwnam(cfg["user_name"]).pw_uid
+            pw = pwd.getpwnam(cfg["user_name"])
+            cfg["user_uid"] = pw.pw_uid
+            # the account's real primary group, NOT the uid number used as a group: measured on
+            # the live host, uid 997's group 997 is crontab while the account's own group is 986.
+            cfg["user_gid"] = pw.pw_gid
         except KeyError:
             print(f"[config] user_name {cfg['user_name']!r} does not exist on this host; "
                   f"falling back to user_uid={cfg.get('user_uid')}", file=sys.stderr)

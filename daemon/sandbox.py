@@ -182,10 +182,13 @@ def build(argv, tier, cfg, uid=None):
             base += ["--bind", home, home]
         if uid is None:
             raise SandboxError("the user tier needs a uid to run as")
+        # the account's real primary group when resolved from a name (issue 47); legacy configs
+        # have no user_gid and the uid number doubles as the group, as before.
+        gid = cfg.get("user_gid") or uid
         setpriv = shutil.which("setpriv")
         if setpriv is None:
             raise SandboxError("setpriv is not installed, cannot switch to the user tier")
-        return [setpriv, f"--reuid={uid}", f"--regid={uid}", "--clear-groups",
+        return [setpriv, f"--reuid={uid}", f"--regid={gid}", "--clear-groups",
                 *base, *limits, *argv]
 
     raise SandboxError(f"unknown tier: {tier}")

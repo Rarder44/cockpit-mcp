@@ -62,18 +62,22 @@ require_token = true
     return path
 
 
-# root exists everywhere: its name must resolve to uid 0
+# root exists everywhere: its name must resolve to uid 0 (and gid 0: the recipe must use the
+# account's real primary group, not the uid number - issue 47 follow-up 3)
 p = make_ini("root", user_uid="1234")
 cfg = config.load(p)
 check("an existing user_name resolves to its uid", cfg and cfg["user_uid"] == 0,
       cfg and cfg["user_uid"])
+check("the account's real gid is resolved too", cfg and cfg.get("user_gid") == 0,
+      cfg and cfg.get("user_gid"))
 os.unlink(p)
 
-# an unknown name must not kill the daemon: warn and keep the legacy uid
+# an unknown name must not kill the daemon: warn and keep the legacy uid, no gid resolution
 p = make_ini("nosuch-sandbox-user-xyz", user_uid="4321")
 cfg = config.load(p)
 check("an unknown user_name falls back to user_uid", cfg and cfg["user_uid"] == 4321,
       cfg and cfg["user_uid"])
+check("no gid is resolved for an unknown name", cfg and "user_gid" not in cfg, cfg)
 os.unlink(p)
 
 # empty user_name: the legacy path, uid untouched
