@@ -72,6 +72,18 @@ check("server info is present", res and res["result"]["serverInfo"]["name"] == "
 status, _ = rpc("notifications/initialized", {}, msg_id=None)
 check("a notification gets 202 and no body", status == 202, f"got {status}")
 
+print("=== garbage does not kill the handler (issue 41)")
+# a body that parses but carries no method used to crash method.startswith(None)
+status, res = rpc(None, raw=json.dumps({"jsonrpc": "2.0", "id": 99}).encode())
+check("no-method gets invalid-request", status == 400
+      and res and res["error"]["code"] == -32600, f"got {status} {res}")
+status, res = rpc(None, raw=b'"just a string"')
+check("a scalar body gets invalid-request", status == 400
+      and res and res["error"]["code"] == -32600, f"got {status} {res}")
+status, res = rpc("tools/list")
+check("the server still works afterwards",
+      status == 200 and "result" in (res or {}), f"got {status}")
+
 print("=== tool discovery")
 status, res = rpc("tools/list")
 names = [t["name"] for t in (res or {}).get("result", {}).get("tools", [])]

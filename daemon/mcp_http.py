@@ -119,9 +119,17 @@ class Handler(BaseHTTPRequestHandler):
             self._rpc_error(-32600, "batch requests are not supported")
             return
 
+        # issue 41: any other non-object or a missing/non-string method used to reach
+        # method.startswith(...) and kill the handler thread. Garbage is answered, not survived.
+        if not isinstance(req, dict) or not isinstance(req.get("method"), str):
+            self._rpc_error(-32600, "invalid request: no method", http=400)
+            return
+
         method = req.get("method")
         msg_id = req.get("id")
         params = req.get("params") or {}
+        if not isinstance(params, dict):
+            params = {}
 
         if method == "initialize":
             version = params.get("protocolVersion") or PROTOCOL_VERSION
