@@ -27,3 +27,7 @@ sudo systemctl daemon-reload && sudo systemctl restart cockpit-mcp`).
 ## Verify after deploy
 User tier: `touch /home/neo/.t && rm /home/neo/.t` must succeed; `mountinfo` must show a single
 rw /home entry; shadow still blocked; /tmp still writable.
+## Resolved (2026-12-12)
+After the update: user tier (uid 1000) — `touch /home/neo/.mcp-test` OK, mountinfo shows a single
+`259:2 /home -> /home rw` entry (master:1, straight from the host group, no ProtectHome shadow),
+shadow still blocked, /tmp writable, /etc EROFS, own child killable. Moved to completed.
