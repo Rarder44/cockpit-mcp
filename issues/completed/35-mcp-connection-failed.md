@@ -23,3 +23,10 @@ If still unreachable after that: firewall (firewall-cmd --add-port=8765/tcp).
 - `tools/ssh-run.py`: sshpass substitute (this box has no sshpass and no sudo); feeds the
   password from tools/remote.env over a pty. Note: remote.env currently points at the TEST
   container only, so it cannot reach the real host.
+
+## Follow-up (repo side)
+config-DEFAULT.ini changed: http_bind = 0.0.0.0 and require_token = true (comments updated).
+Fresh installs now listen on the LAN with the token enforced, so the URL the page shows works.
+NOTE: an already-installed machine keeps its /etc/cockpit-mcp/config.ini (install.sh leaves it
+alone), so it still needs the sed + restart, or a Cockpit root shell to paste it in.
+Tests: config parses (0.0.0.0/True), test_daemon_log 10/10, test_identity 18/18, test_system_token 20/20.
