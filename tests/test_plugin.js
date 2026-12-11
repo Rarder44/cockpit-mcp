@@ -102,6 +102,13 @@ check("the tier dropdown shows the system tier", get("set-tier").value === "admi
       get("set-tier").value);
 check("the mode dropdown shows the system mode", get("set-mode").value === "approval",
       get("set-mode").value);
+// issue 27: the Docker/Podman switch. No expose field = off, danger line hidden.
+check("the docker switch is off by default", get("set-docker").checked === false);
+check("the danger line is hidden while off", get("docker-warn").hidden === true);
+fire("message", JSON.stringify({ ok: true, kind: "settings", tier: "admin", mode: "approval",
+                                 expose_container_sockets: true }));
+check("the docker switch follows the daemon", get("set-docker").checked === true);
+check("the danger line shows when on", get("docker-warn").hidden === false);
 var msgA = { ok: true, kind: "token" }; msgA["token"] = "tok-abc";
 fire("message", JSON.stringify(msgA));
 check("the token box shows the token", get("token-input").value === "tok-abc", get("token-input").value);
@@ -120,6 +127,13 @@ sent.length = 0;
 get("set-tier").fire("change");
 check("changing the tier sends the pair", sent.some(function (m) {
     return m.cmd === "set_settings" && m.tier === "read_only" && m.mode === "auto"; }), sent);
+// issue 27: the docker switch sends its state and toggles the danger line immediately
+get("set-docker").checked = false;
+sent.length = 0;
+get("set-docker").fire("change");
+check("toggling docker off hides the danger line", get("docker-warn").hidden === true);
+check("and sends set_settings with the switch off", sent.some(function (m) {
+    return m.cmd === "set_settings" && m.expose_container_sockets === false; }), sent);
 
 console.log("=== pending approvals render with a reason box");
 fire("message", JSON.stringify({ event: "pending", id: 7, argv: ["systemctl", "restart", "nginx"],
@@ -161,9 +175,24 @@ get("approval-list").listeners.click[0]({ target: { closest: function () { retur
 check("reject was sent with the id and the typed reason", sent.some(function (m) {
     return m.cmd === "reject" && m.id === 7 && m.reason === "reason from the box"; }), sent);
 
+console.log("=== approve-all / deny-all decide the whole queue (issue 26)");
+clearSent();
+fire("message", JSON.stringify({ event: "pending", id: 8, argv: ["rm", "-rf", "/x"], tier: "admin" }));
+fire("message", JSON.stringify({ event: "pending", id: 9, argv: ["reboot"], tier: "admin" }));
+get("appr-all-ok").fire("click");
+check("approve-all sent approve for every parked id", [7, 8, 9].every(function (id) {
+    return sent.some(function (m) { return m.cmd === "approve" && m.id === id; }); }), sent);
+clearSent();
+get("appr-all-no").fire("click");
+check("deny-all sent reject for every parked id", [7, 8, 9].every(function (id) {
+    return sent.some(function (m) { return m.cmd === "reject" && m.id === id; }); }), sent);
+
 console.log("=== resolved events clean up and refresh");
 clearSent();
+// 8 and 9 are still parked from the approve-all/deny-all section above: all three resolve now.
 fire("message", JSON.stringify({ event: "resolved", id: 7, decision: "rejected", reason: "no" }));
+fire("message", JSON.stringify({ event: "resolved", id: 8, decision: "approved" }));
+fire("message", JSON.stringify({ event: "resolved", id: 9, decision: "rejected", reason: "no" }));
 check("the approval section hides again", get("approvals").hidden === true);
 check("the page re-read the history", sent.some(function (m) { return m.cmd === "recent"; }), sent);
 

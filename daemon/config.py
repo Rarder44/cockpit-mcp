@@ -76,6 +76,10 @@ def load(path=None):
     else:
         cfg["require_token"] = False
 
+    # container sockets (issue 27): a page toggle, persisted in the DB like tier/mode. Default off
+    # (the sockets are hidden), which is the safe state; the page can enable them knowingly.
+    cfg["expose_container_sockets"] = False
+
     for k, v in cfg.items():
         if v is None:
             return None

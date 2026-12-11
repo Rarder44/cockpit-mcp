@@ -26,11 +26,17 @@
             <button id="token-copy" type="button" class="btn btn-ghost" title="Copy the token">&#10697;</button>
             <button id="token-regen" type="button" class="btn btn-ghost" title="Regenerate: the old token stops working">&#8635;</button>
         </div>
+        <!-- The MCP address (issue 25): what to paste into the LLM client, next to the token. -->
+        <div class="addrbox" title="The MCP server address (Streamable HTTP). Add the token above as the Bearer token.">
+            <input id="addr-input" type="text" readonly class="token-input" placeholder="address loading…">
+            <button id="addr-copy" type="button" class="btn btn-ghost" title="Copy the address">&#10697;</button>
+        </div>
         <div class="tools">
             <input type="search" id="search" class="search" placeholder="Filter commands…">
             <button id="refresh" type="button" class="btn btn-ghost" title="Reload the history">Reload</button>
-            <button id="btn-check-ver" type="button" class="btn btn-ghost" title="Check for updates now">Updates</button>
-            <span id="update-status" class="update-status"></span>
+            <!-- The button itself carries the update state (issue 25): green "up to date v..",
+                 yellow "checking…", blue "update v..". Click it to check again. -->
+            <button id="btn-check-ver" type="button" class="btn btn-ver upd-ok" title="Check for updates now">v</button>
         </div>
     </header>
 
@@ -59,6 +65,14 @@
             </select>
         </label>
         <span class="hint">whether each command asks you first</span>
+        <!-- Container runtime sockets (issue 27): off = hidden from the sandbox, read-only stays safe.
+             On = mounted, and the danger line below appears. One switch covers Docker AND Podman. -->
+        <span class="docker-set">
+            <label class="set" title="When off, Docker and Podman sockets are hidden from the sandbox, so a read-only command cannot run commands inside a container.">
+                <input type="checkbox" id="set-docker"> Docker / Podman
+            </label>
+            <span id="docker-warn" class="danger-warn" hidden>&#9888; warning: Docker and Podman are not mounted read-only &mdash; a read-only command could run commands inside a container</span>
+        </span>
     </div>
 
     <main>
@@ -87,6 +101,9 @@
             <div class="card-head">
                 <h2>Waiting for your decision</h2>
                 <span class="count hint">the model is blocked until you answer</span>
+                <!-- Decide the whole queue at once (issue 26); no confirmation by request. -->
+                <button id="appr-all-ok" type="button" class="appr-ok" title="Approve every waiting command">Approve all</button>
+                <button id="appr-all-no" type="button" class="appr-no" title="Deny every waiting command">Deny all</button>
             </div>
             <div id="approval-list"></div>
         </section>

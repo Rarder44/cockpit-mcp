@@ -16,6 +16,7 @@ exist because a plausible alternative was proven unsafe. See ANALYSIS-sandbox-an
 Nothing here classifies commands. Containment comes from the mount view, not from judging what the
 model asked for, because a shell is Turing-complete and no allowlist survives `less !sh`.
 """
+import glob
 import os
 import shlex
 import shutil
@@ -28,6 +29,32 @@ HIDE_SOCKETS = ("/run/dbus",)
 # The capability that lets root signal any process. Dropping it costs nothing: reads need
 # CAP_DAC_READ_SEARCH, which stays. Measured in issue 07.
 DROP_CAPS = ("cap_kill",)
+
+# Container runtime sockets (issue 27). A read-only mount does not stop connect() on a unix socket,
+# so unless the operator enabled them on the page they are REMOVED from the sandbox: otherwise a
+# read-only command could talk to the runtime API and escape via a container running as root.
+# Docker is a socket FILE (masked with /dev/null, flatpak's trick); Podman is a directory (empty
+# tmpfs punch, the proven /run/dbus trick); rootless podman lives under each user's /run/user/<uid>.
+DOCKER_SOCK = "/run/docker.sock"
+PODMAN_DIR = "/run/podman"
+PODMAN_USER_GLOB = "/run/user/*/podman"
+
+
+def _container_socket_masks():
+    """bwrap argv that hides the Docker/Podman sockets, for the paths that exist. Returns [].
+
+    Conditional on existence because bwrap aborts the whole sandbox if a mountpoint is missing.
+    """
+    out = []
+    if os.path.exists(DOCKER_SOCK):
+        # a file, not a directory: tmpfs cannot cover it, so bind the null device over it
+        out += ["--dev-bind", "/dev/null", DOCKER_SOCK]
+    if os.path.isdir(PODMAN_DIR):
+        out += ["--tmpfs", PODMAN_DIR]
+    for d in glob.glob(PODMAN_USER_GLOB):
+        if os.path.isdir(d):
+            out += ["--tmpfs", d]
+    return out
 
 
 class SandboxError(Exception):
@@ -96,6 +123,11 @@ def build(argv, tier, cfg, uid=None):
             base += ["--bind", p, p]
     if cfg.get("unshare_net"):
         base.append("--unshare-net")
+
+    # issue 27: unless the operator enabled container sockets on the page, hide the Docker/Podman
+    # runtime sockets so read_only/user cannot reach them and escape through a container.
+    if not cfg.get("expose_container_sockets"):
+        base += _container_socket_masks()
 
     if tier == "read_only":
         base += _punches()

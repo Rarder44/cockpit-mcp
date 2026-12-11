@@ -80,6 +80,9 @@ def main():
     m = db.get_setting(con, "default_mode")
     if m in config.MODES:
         cfg["default_mode"] = m
+    e = db.get_setting(con, "expose_container_sockets")
+    if e in ("true", "false"):
+        cfg["expose_container_sockets"] = (e == "true")
     if not db.get_setting(con, "system_token"):
         db.set_setting(con, "system_token", secrets.token_urlsafe(24))
         print("[main]   no system token yet: generated one (the page shows it)")

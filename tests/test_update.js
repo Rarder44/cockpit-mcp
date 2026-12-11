@@ -117,17 +117,20 @@ async function main() {
     sandbox.checkUpdate();
     await new Promise(function (r) { setTimeout(r, 10); });
     check("the banner stays hidden", get("update-banner").hidden === true);
-    check("the status line says up to date", /Up to date/.test(get("update-status").textContent),
-          get("update-status").textContent);
+    // issue 25: the button itself carries the state, green with the version inside
+    check("the button says up to date with the version",
+          get("btn-check-ver").textContent === "up to date v9"
+              && /upd-ok/.test(get("btn-check-ver").className),
+          get("btn-check-ver").textContent + " / " + get("btn-check-ver").className);
 
-    console.log("=== a network error is a status line, not a page failure");
+    console.log("=== a network error is the button tooltip, not a page failure");
     spawns.length = 0;
     releaseFails = true;
     sandbox.checkUpdate();
     await new Promise(function (r) { setTimeout(r, 10); });
     check("no banner", get("update-banner").hidden === true);
-    check("the status says the check failed", /Update check failed/.test(get("update-status").textContent),
-          get("update-status").textContent);
+    check("the button title says the check failed", /Update check failed/.test(get("btn-check-ver").title),
+          get("btn-check-ver").title);
 
     console.log("=== Later hides the banner");
     releaseFails = false;
@@ -146,8 +149,9 @@ async function main() {
     spawns.length = 0;
     sandbox.checkUpdate();
     await new Promise(function (r) { setTimeout(r, 200); });
-    check("the status says it timed out", /timed out/.test(get("update-status").textContent),
-          get("update-status").textContent);
+    // issue 25: timeouts land in the button title, the button text stays the green state
+    check("the button title says it timed out", /timed out/.test(get("btn-check-ver").title),
+          get("btn-check-ver").title);
     hangSpawn = false;
 
     console.log("=== without the cockpit runtime the page says so, it does not die silent (issue 18)");
@@ -165,8 +169,8 @@ async function main() {
     check("the banner says the runtime is missing",
           /Cockpit runtime not loaded/.test(get("banner").innerHTML), get("banner").innerHTML);
     check("the banner says how to open the page", /cockpit-mcp/.test(get("banner").innerHTML));
-    check("the update status says it too",
-          /not loaded/.test(get("update-status").textContent), get("update-status").textContent);
+    check("the button title says it too",
+          /not loaded/.test(get("btn-check-ver").title), get("btn-check-ver").title);
 
     console.log("\nSUMMARY: " + passed + " passed, 0 failed");
     process.exit(0);

@@ -50,6 +50,34 @@ check("admin tier adds no sandbox", "bwrap" not in argv, argv)
 check("admin passes argv through last", argv[-2:] == ["echo", "hi"], argv)
 check("the limits shell ends in exec", "exec" in argv[2], argv[2])
 
+# issue 27: the Docker/Podman switch. Disabled (default) hides the runtime sockets from the sandbox;
+# enabled leaves them visible. The mask builder needs no bwrap, so the core check runs everywhere.
+print("=== the Docker/Podman socket switch (issue 27)")
+import tempfile
+with tempfile.TemporaryDirectory() as td:
+    fake = os.path.join(td, "docker.sock")
+    open(fake, "w").close()
+    saved = sandbox.DOCKER_SOCK
+    sandbox.DOCKER_SOCK = fake
+    try:
+        masks = sandbox._container_socket_masks()
+        check("a present docker socket is masked with /dev/null",
+              "--dev-bind" in masks and "/dev/null" in masks and fake in masks, masks)
+    finally:
+        sandbox.DOCKER_SOCK = saved
+if HAVE_BWRAP:
+    # the mask argv must reach the built sandbox, and only when disabled. What "disabled" puts in
+    # depends on whether a socket is actually on this host, so branch on that.
+    off = sandbox.build(["echo"], "read_only", dict(CFG))
+    on = sandbox.build(["echo"], "read_only", dict(CFG, expose_container_sockets=True))
+    check("enabled never masks the docker socket", "--dev-bind" not in on, on)
+    if os.path.exists(sandbox.DOCKER_SOCK):
+        check("disabled masks the docker socket that is present", "--dev-bind" in off, off)
+    else:
+        check("disabled adds no docker mask when none is present", "--dev-bind" not in off, off)
+else:
+    skip("the mask argv reaches the sandbox", "bwrap is not installed here")
+
 if not HAVE_BWRAP:
     skip("the read_only argv", "bwrap is not installed here")
 else:
@@ -129,6 +157,37 @@ print("=== argv survives the limits shell untouched")
 r = executor.run(["/bin/sh", "-c", "printf '%s' \"$1\"", "sh", "a b'c\"d"],
                  tier="read_only", cfg=CFG)
 check("arguments with quotes and spaces arrive intact", r.output == "a b'c\"d", repr(r.output))
+
+print("=== read_only: the Docker socket is hidden when the switch is off (issue 27)")
+# The real threat is reaching the runtime socket, which a ro mount does NOT stop. Prove the sandbox
+# hides it when the switch is off and exposes it when on. We only STAT the socket (test -S), never
+# connect, so this is safe even against a live Docker daemon. If Docker is not running here we stand
+# up a fake socket at the path; if it is, we use the real one and just look at it.
+DOCKER_SOCK = sandbox.DOCKER_SOCK
+if not (IS_ROOT and HAVE_BWRAP):
+    skip("docker socket hiding", "needs root and bwrap")
+else:
+    made_fake = False
+    srv = None
+    if not os.path.exists(DOCKER_SOCK):
+        import socket as _socket
+        srv = _socket.socket(_socket.AF_UNIX)
+        srv.bind(DOCKER_SOCK)
+        made_fake = True
+    try:
+        # exit 0 iff the path is a unix socket, seen from INSIDE the sandbox
+        vis = ["test", "-S", DOCKER_SOCK]
+        r_on = executor.run(vis, tier="read_only", cfg=dict(CFG, expose_container_sockets=True))
+        check("switch on: the socket is visible inside the sandbox", r_on.exit_code == 0,
+              f"exit={r_on.exit_code} out={r_on.output!r}")
+        r_off = executor.run(vis, tier="read_only", cfg=dict(CFG))
+        check("switch off: the socket is hidden inside the sandbox", r_off.exit_code != 0,
+              f"exit={r_off.exit_code} out={r_off.output!r}")
+    finally:
+        if srv is not None:
+            srv.close()
+        if made_fake and os.path.exists(DOCKER_SOCK):
+            os.unlink(DOCKER_SOCK)
 
 print(f"\nSUMMARY: {passed} passed, {failed} failed, {skipped} skipped")
 sys.exit(1 if failed else 0)

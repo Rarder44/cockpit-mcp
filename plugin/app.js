@@ -27,7 +27,7 @@ var INSTALL_CANDIDATES = [
 
 var chan = null;
 var update = null;       // {available, installed, latest, url} — banner aggiornamento
-var checkStatus = null;  // {text} or {error} — riga di stato sotto "Check for updates"
+var checkStatus = null;  // {text} or {error} — il pulsante "Updates" porta lo stato (issue 25)
 var UPDATE_CACHE = "/tmp/cockpit-mcp-update-latest.sh";
 var UPDATE_CHECK_TIMEOUT = 15000;  // ms: oltre questo il check e' "appeso", non attende per sempre
 var calls = [];          // newest first
@@ -152,8 +152,10 @@ function send(obj) {
 }
 
 // Both dropdowns send the pair: the daemon validates and persists them together (issue 24).
+// The Docker/Podman switch rides along too (issue 27): it is a system setting like the other two.
 function sendSettings() {
-    send({ cmd: "set_settings", tier: $("set-tier").value, mode: $("set-mode").value });
+    send({ cmd: "set_settings", tier: $("set-tier").value, mode: $("set-mode").value,
+           expose_container_sockets: $("set-docker").checked });
 }
 
 function load() {
@@ -177,9 +179,25 @@ function asInt(v) {
 }
 
 function renderUpdate() {
+    // Lo stato vive nel pulsante stesso (issue 25): verde "up to date v..", giallo "checking…",
+    // blu quando c'e' una versione nuova. Gli errori vanno nel title, non nel testo.
+    var btn = $("btn-check-ver");
+    var title = "Check for updates now";
+    if (update) {
+        btn.textContent = "update v" + update.latest;
+        btn.className = "btn btn-ver upd-new";
+        title = "New version " + update.latest + " (installed " + update.installed + ")";
+    } else if (checkStatus && checkStatus.text) {
+        btn.textContent = checkStatus.text;
+        btn.className = "btn btn-ver upd-checking";
+        title = checkStatus.text;
+    } else {
+        btn.textContent = "up to date v" + VERSION;
+        btn.className = "btn btn-ver upd-ok";
+        if (checkStatus && checkStatus.error) title = checkStatus.error;
+    }
+    btn.title = title;
     var box = $("update-banner");
-    var st = $("update-status");
-    if (st) st.textContent = checkStatus ? (checkStatus.error || checkStatus.text || "") : "";
     if (!box) return;
     if (!update) {
         box.hidden = true;
@@ -196,7 +214,7 @@ function renderUpdate() {
 function checkUpdate() {
     // Copia dev (repo non configurata): niente da confrontare, silenzio.
     if (!UPDATE_REPO) return;
-    checkStatus = { text: "Checking for updates…" };
+    checkStatus = { text: "checking…" };
     renderUpdate();
     console.log("[update] check: " + updateApiUrl());
     var settled = false;
@@ -239,7 +257,7 @@ function checkUpdate() {
             checkStatus = null;
         } else {
             update = null;
-            checkStatus = { text: "Up to date (v" + VERSION + ")" };
+            checkStatus = null;
         }
         renderUpdate();
     })
@@ -256,7 +274,7 @@ function checkUpdate() {
 function installUpdate() {
     if (!update || !update.url) return;
     console.log("[update] install: " + update.url);
-    checkStatus = { text: "Downloading and installing…" };
+    checkStatus = { text: "installing…" };
     renderUpdate();
     // NOTA: il file scaricato e' in /tmp (scrivibile dall'utente) e viene eseguito come root.
     // Stesso modello di fiducia del pulsante Install esistente: chi controlla /tmp controlla
@@ -305,6 +323,16 @@ function onLine(text) {
         else if (msg.kind === "settings") {
             $("set-tier").value = msg.tier;
             $("set-mode").value = msg.mode;
+            // Docker/Podman switch (issue 27): the danger line shows only when it is on.
+            var docker = !!msg.expose_container_sockets;
+            $("set-docker").checked = docker;
+            $("docker-warn").hidden = !docker;
+            // l'indirizzo MCP (issue 25): accanto al token, copiabile nell'LLM client.
+            // 0.0.0.0 non e' un indirizzo raggiungibile: si usa l'host della pagina.
+            if (msg.mcp_url) {
+                var url = String(msg.mcp_url).replace(/\/\/(0\.0\.0\.0|\[::\])/, "//" + location.hostname);
+                $("addr-input").value = url;
+            }
         }
         else if (msg.kind === "token") { $("token-input").value = msg.token; }
     }
@@ -463,6 +491,20 @@ function attachEvents() {
     });
     $("search").addEventListener("input", function (e) { filter = e.target.value.toLowerCase(); render(); });
 
+    // Approve/deny the WHOLE queue at once (issue 26): the same per-id command the row buttons
+    // send, once per parked id. No confirmation dialog: the operator asked for none.
+    $("appr-all-ok").addEventListener("click", function () {
+        Object.keys(pending).forEach(function (id) {
+            send({ cmd: "approve", id: Number(id) });
+        });
+    });
+    $("appr-all-no").addEventListener("click", function () {
+        Object.keys(pending).forEach(function (id) {
+            // empty reason: the daemon fills its default for a rejected call
+            send({ cmd: "reject", id: Number(id), reason: "" });
+        });
+    });
+
     // Whether the view sits at the bottom decides if a re-render scrolls to the newest row.
     $("calls-scroll").addEventListener("scroll", function () {
         var w = $("calls-scroll");
@@ -495,9 +537,20 @@ function attachEvents() {
     });
     $("token-regen").addEventListener("click", function () { send({ cmd: "regenerate_token" }); });
 
+    // L'indirizzo MCP (issue 25): copia l'url da incollare nel client dell'LLM.
+    $("addr-copy").addEventListener("click", function () {
+        copyText($("addr-input").value, $("addr-copy"));
+    });
+
     // tier/mode are system settings: a change is sent and persisted by the daemon at once.
     $("set-tier").addEventListener("change", sendSettings);
     $("set-mode").addEventListener("change", sendSettings);
+
+    // The Docker/Podman switch (issue 27): show/hide the danger line at once, then persist.
+    $("set-docker").addEventListener("change", function () {
+        $("docker-warn").hidden = !$("set-docker").checked;
+        sendSettings();
+    });
 
     $("approval-list").addEventListener("input", function (e) {
         if (e.target.classList.contains("reason")) reasonFor[e.target.getAttribute("data-id")] = e.target.value;
@@ -518,6 +571,7 @@ function main() {
         console.error("[update] cockpit.js is not loaded; page URL: " + location.href);
         return;
     }
+    renderUpdate();   // stato di partenza del pulsante: "up to date v.." finche' il check non risponde
     connect();
     loadLog();
     checkUpdate();

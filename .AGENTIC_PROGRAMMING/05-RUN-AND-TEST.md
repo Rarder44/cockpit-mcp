@@ -45,7 +45,19 @@ the D-Bus socket question, and resource limits.
 ```bash
 BWRAP=/usr/bin/bwrap tools/sandbox-test.sh          # locally, as root
 tools/remote-sandbox-test.sh                        # against the target container
+tools/remote-run-tests.sh tests/test_sandbox.py     # pytest-style suite, as root, on the target
 ```
+
+`tools/remote-run-tests.sh` copies daemon/ tests/ plugin/ to the target and runs each test as root
+(it `apk add`s bwrap/capsh/setpriv if missing). It needs `sshpass`; if it is not in PATH the script
+falls back to `/tmp/bwrapdl/root/usr/bin/sshpass`. Note: the runner only special-cases `*.js` and
+runs everything else with `python3`, so the two `*.sh` tests (`test_daemon_install.sh`,
+`test_generate_install.sh`) error with a Python SyntaxError there — run those with `bash`, not here.
+
+`tests/test_sandbox.py` also carries the issue-27 check: with the Docker/Podman switch off the
+runtime socket is hidden from the sandbox (`test -S` fails inside), and on it is visible. It stats
+the socket rather than connecting, so it is safe against a live Docker daemon, and it stands up a
+fake socket at the path when Docker is not running on the host.
 
 Run it **as root**. As a normal user the results are misleading: ordinary file permissions already
 block most writes, so the checks pass for the wrong reason and the `/proc` hole never appears.

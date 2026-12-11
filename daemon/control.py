@@ -94,9 +94,16 @@ def handle_line(line, ctx, conn=None):
 
         # ===== system settings (issue 24): tier/mode for the whole daemon, one Bearer token =====
         if cmd == "settings":
+            # mcp_url (issue 25): the address the page shows next to the token so it can be
+            # pasted into the LLM client. 0.0.0.0 is swapped for the page's own hostname by the
+            # page: the daemon cannot know the address the browser reached Cockpit on.
+            bind = ctx["cfg"]["http_bind"]
+            url = f"http://{bind}:{ctx['cfg']['http_port']}/mcp"
             return json.dumps({"ok": True, "kind": "settings",
                                "tier": ctx["cfg"]["default_tier"],
-                               "mode": ctx["cfg"]["default_mode"]})
+                               "mode": ctx["cfg"]["default_mode"],
+                               "expose_container_sockets": bool(ctx["cfg"].get("expose_container_sockets")),
+                               "mcp_url": url})
         if cmd == "set_settings":
             tier = req.get("tier") or ctx["cfg"]["default_tier"]
             mode = req.get("mode") or ctx["cfg"]["default_mode"]
@@ -106,7 +113,14 @@ def handle_line(line, ctx, conn=None):
             ctx["cfg"]["default_mode"] = mode
             db.set_setting(ctx["con"], "default_tier", tier)
             db.set_setting(ctx["con"], "default_mode", mode)
-            return json.dumps({"ok": True, "kind": "settings", "tier": tier, "mode": mode})
+            # container sockets (issue 27): optional in the request, so a tier/mode-only change leaves it
+            expose = req.get("expose_container_sockets")
+            if expose is not None:
+                expose = bool(expose)
+                ctx["cfg"]["expose_container_sockets"] = expose
+                db.set_setting(ctx["con"], "expose_container_sockets", "true" if expose else "false")
+            return json.dumps({"ok": True, "kind": "settings", "tier": tier, "mode": mode,
+                               "expose_container_sockets": bool(ctx["cfg"].get("expose_container_sockets"))})
         if cmd in ("token", "regenerate_token"):
             # plaintext on purpose: the page shows it again so the operator can copy it.
             tok = db.get_setting(ctx["con"], "system_token")

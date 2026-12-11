@@ -95,6 +95,24 @@ check("and it persists in the db", db.get_setting(con, "default_tier") == "read_
 r = ask({"cmd": "set_settings", "tier": "superuser"})
 check("an invalid tier is refused", not r["ok"], r)
 
+# issue 27: the Docker/Podman switch rides with settings and persists like tier/mode
+print("=== the Docker/Podman switch is a persisted setting (issue 27)")
+r = ask({"cmd": "settings"})
+check("it defaults to off (hidden)", r.get("expose_container_sockets") is False, r)
+r = ask({"cmd": "set_settings", "tier": "read_only", "mode": "approval",
+         "expose_container_sockets": True})
+check("set_settings turns it on", r["ok"] and r["expose_container_sockets"] is True, r)
+check("the daemon's own cfg followed", cfg["expose_container_sockets"] is True, cfg)
+check("and it persists in the db", db.get_setting(con, "expose_container_sockets") == "true")
+r = ask({"cmd": "set_settings", "tier": "read_only", "mode": "approval",
+         "expose_container_sockets": False})
+check("it turns back off", r["ok"] and r["expose_container_sockets"] is False, r)
+# a tier/mode-only change must leave the switch as it was (not reset it)
+ask({"cmd": "set_settings", "tier": "admin", "mode": "auto", "expose_container_sockets": True})
+r = ask({"cmd": "set_settings", "tier": "read_only", "mode": "approval"})
+check("a tier/mode-only change leaves the switch alone",
+      r["expose_container_sockets"] is True, r)
+
 print("=== Bearer with the system token runs; a wrong one does not")
 # back to admin/auto: a tier that needs no sandbox, and a mode that does not park for a human
 # (the set_settings above deliberately left mode=approval, which would hang this call).
