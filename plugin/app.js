@@ -26,7 +26,7 @@ var INSTALL_CANDIDATES = [
 ];
 
 var chan = null;
-var update = null;       // {available, installed, latest, url} — banner aggiornamento
+var update = null;       // {available, installed, latest, url} — c'e' una release nuova
 var checkStatus = null;  // {text} or {error} — il pulsante "Updates" porta lo stato (issue 25)
 var UPDATE_CACHE = "/tmp/cockpit-mcp-update-latest.sh";
 var UPDATE_CHECK_TIMEOUT = 15000;  // ms: oltre questo il check e' "appeso", non attende per sempre
@@ -167,7 +167,7 @@ function load() {
 // Stesso meccanismo di cockpit-avahi: VERSION/UPDATE_REPO vivono in version.js (iniettate dal
 // tool di rilascio), il check legge l'API GitHub con curl (niente root), l'install scarica
 // l'asset install.sh della release e lo esegue come root. Un errore di rete non e' un guasto:
-// la pagina semplicemente non mostra il banner e la riga di stato dice cosa non ha funzionato.
+// la pagina resta verde e il title del pulsante dice cosa non ha funzionato.
 
 function updateApiUrl() {
     return "https://api.github.com/repos/" + UPDATE_REPO + "/releases/latest";
@@ -180,13 +180,15 @@ function asInt(v) {
 
 function renderUpdate() {
     // Lo stato vive nel pulsante stesso (issue 25): verde "up to date v..", giallo "checking…",
-    // blu quando c'e' una versione nuova. Gli errori vanno nel title, non nel testo.
+    // blu "Install update v.." quando c'e' una release nuova (issue 30: il banner e' sparito,
+    // il blu e' l'invito a cliccare di nuovo per installare). Gli errori vanno nel title.
     var btn = $("btn-check-ver");
     var title = "Check for updates now";
     if (update) {
-        btn.textContent = "update v" + update.latest;
+        btn.textContent = "Install update v" + update.latest;
         btn.className = "btn btn-ver upd-new";
-        title = "New version " + update.latest + " (installed " + update.installed + ")";
+        title = "New version " + update.latest + " (installed " + update.installed
+            + ") — click to install";
     } else if (checkStatus && checkStatus.text) {
         btn.textContent = checkStatus.text;
         btn.className = "btn btn-ver upd-checking";
@@ -197,18 +199,6 @@ function renderUpdate() {
         if (checkStatus && checkStatus.error) title = checkStatus.error;
     }
     btn.title = title;
-    var box = $("update-banner");
-    if (!box) return;
-    if (!update) {
-        box.hidden = true;
-        box.innerHTML = "";
-        return;
-    }
-    box.hidden = false;
-    box.innerHTML = '<span><b>New version ' + esc(update.latest) + " available</b>"
-        + ' <span class="muted">(installed: ' + esc(update.installed) + ")</span></span>"
-        + ' <button id="btn-install-update" class="btn btn-primary">Install</button>'
-        + ' <button id="btn-dismiss-update" class="btn btn-ghost">Later</button>';
 }
 
 function checkUpdate() {
@@ -481,13 +471,11 @@ function onRowAction(act, id, btn) {
 function attachEvents() {
     $("refresh").addEventListener("click", load);
     $("log-refresh").addEventListener("click", loadLog);
-    $("btn-check-ver").addEventListener("click", checkUpdate);
-    // I bottoni del banner vengono ricreati a ogni render, quindi handler sul contenitore.
-    $("update-banner").addEventListener("click", function (e) {
-        var btn = e.target.closest("button");
-        if (!btn) return;
-        if (btn.id === "btn-install-update") installUpdate();
-        else if (btn.id === "btn-dismiss-update") { update = null; renderUpdate(); }
+    // Il pulsante e' sia "check" sia "install" (issue 30): blu = c'e' una release, un secondo
+    // clic avvia l'installazione. Il banner giallo con Install/Later non c'e' piu'.
+    $("btn-check-ver").addEventListener("click", function () {
+        if (update) installUpdate();
+        else checkUpdate();
     });
     $("search").addEventListener("input", function (e) { filter = e.target.value.toLowerCase(); render(); });
 

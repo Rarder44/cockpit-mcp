@@ -1,5 +1,7 @@
 /*
- * One feature: the page's auto-update logic (check, banner, install) against a stubbed cockpit.
+ * One feature: the page's auto-update logic (check, button state, install) against a stubbed
+ * cockpit. Since issue 30 the update state lives in the button itself: blue "Install update vN",
+ * a second click installs. There is no banner anymore.
  *
  *   node tests/test_update.js
  *
@@ -87,17 +89,16 @@ async function main() {
     check("with curl against the releases API",
           curlSpawns[0][2] === API, curlSpawns[0]);
 
-    console.log("=== a newer release raises the banner");
-    check("the banner is shown", get("update-banner").hidden === false);
-    check("it names the new version", /New version 12 available/.test(get("update-banner").innerHTML),
-          get("update-banner").innerHTML);
-    check("it names the installed version", /installed: 9/.test(get("update-banner").innerHTML));
-    check("with an Install button", /btn-install-update/.test(get("update-banner").innerHTML));
+    console.log("=== a newer release turns the button into the install button (issue 30)");
+    check("the button says install update with the version",
+          get("btn-check-ver").textContent === "Install update v12"
+              && /upd-new/.test(get("btn-check-ver").className),
+          get("btn-check-ver").textContent + " / " + get("btn-check-ver"));
 
     console.log("=== Install downloads the release installer and runs it as root");
     spawns.length = 0; spawnOpts.length = 0;
-    let installBtn = { id: "btn-install-update" };
-    get("update-banner").fire("click", { target: { closest: function () { return installBtn; } } });
+    // il pulsante e' ora sia check sia install: si ri-clicca (issue 30)
+    get("btn-check-ver").fire("click");
     await new Promise(function (r) { setTimeout(r, 10); });
     check("it downloaded to the cache file",
           spawns[0][0] === "curl" && spawns[0][2] === "https://example.test/install.sh"
@@ -109,14 +110,14 @@ async function main() {
           spawnOpts[1] && spawnOpts[1].superuser === "try", spawnOpts[1]);
     check("the installer output is shown", /installer output/.test(get("install-log").textContent),
           get("install-log").textContent);
-    check("the banner is gone after installing", get("update-banner").hidden === true);
+    check("after installing the button is green again",
+          /upd-ok/.test(get("btn-check-ver").className), get("btn-check-ver").className);
 
-    console.log("=== up to date means no banner");
+    console.log("=== up to date means the green button");
     spawns.length = 0;
     releaseBody = JSON.stringify({ tag_name: "v9", assets: [] });
     sandbox.checkUpdate();
     await new Promise(function (r) { setTimeout(r, 10); });
-    check("the banner stays hidden", get("update-banner").hidden === true);
     // issue 25: the button itself carries the state, green with the version inside
     check("the button says up to date with the version",
           get("btn-check-ver").textContent === "up to date v9"
@@ -128,20 +129,8 @@ async function main() {
     releaseFails = true;
     sandbox.checkUpdate();
     await new Promise(function (r) { setTimeout(r, 10); });
-    check("no banner", get("update-banner").hidden === true);
     check("the button title says the check failed", /Update check failed/.test(get("btn-check-ver").title),
           get("btn-check-ver").title);
-
-    console.log("=== Later hides the banner");
-    releaseFails = false;
-    releaseBody = JSON.stringify({ tag_name: "v99",
-        assets: [{ name: "install.sh", browser_download_url: "https://example.test/install.sh" }] });
-    sandbox.checkUpdate();
-    await new Promise(function (r) { setTimeout(r, 10); });
-    check("the banner is back", get("update-banner").hidden === false);
-    let laterBtn = { id: "btn-dismiss-update" };
-    get("update-banner").fire("click", { target: { closest: function () { return laterBtn; } } });
-    check("clicking Later hides it", get("update-banner").hidden === true);
 
     console.log("=== a check that never settles ends in a timeout, not a hang (issue 18)");
     sandbox.UPDATE_CHECK_TIMEOUT = 50;

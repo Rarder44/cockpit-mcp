@@ -35,7 +35,7 @@
             <input type="search" id="search" class="search" placeholder="Filter commands…">
             <button id="refresh" type="button" class="btn btn-ghost" title="Reload the history">Reload</button>
             <!-- The button itself carries the update state (issue 25): green "up to date v..",
-                 yellow "checking…", blue "update v..". Click it to check again. -->
+                 yellow "checking…", blue "Install update v.." (a second click installs, issue 30). -->
             <button id="btn-check-ver" type="button" class="btn btn-ver upd-ok" title="Check for updates now">v</button>
         </div>
     </header>
@@ -43,9 +43,6 @@
     <!-- Only for things that need the operator: daemon down (install offer), missing runtime.
          Hidden the moment the daemon answers. -->
     <div id="banner" class="banner banner-down" hidden></div>
-
-    <!-- Update banner: shown only when the GitHub repo has a newer release. -->
-    <div id="update-banner" class="update-banner" hidden></div>
 
     <main>
         <!-- ===== Commands + the settings side menu beside them (issue 29) ===== -->

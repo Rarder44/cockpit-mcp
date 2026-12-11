@@ -22,7 +22,7 @@ Drive it by hand:
     python3 tests/test_identity.py
     python3 tests/test_integration.py
     node    tests/test_plugin.js
-    node    tests/test_update.js            # auto-update banner logic, no network
+    node    tests/test_update.js            # auto-update button logic, no network
     bash    tests/test_generate_install.sh  # release artifacts (writes dist/)
     bash    tests/test_daemon_install.sh    # daemon lands in a daemon/ subdir, importable
 
