@@ -60,13 +60,13 @@ body {
 /* The MCP address next to the token (issue 25): paste it into the LLM client. */
 .addrbox { display: flex; align-items: center; gap: .3rem; flex: 0 1 15rem; min-width: 10rem; }
 
-/* The settings side menu beside the Commands card (issue 29): a narrow column of stacked
-   controls. Wraps below the card on narrow screens. */
-.main-row { display: flex; align-items: flex-start; gap: .9rem; }
-.main-row > .card { flex: 1; min-width: 0; }
+/* The settings panel (issue 31): a small floating card pinned to the RIGHT BORDER area of the
+   screen. The page is not split: <main> keeps the full width like the Monlog page and only
+   leaves a margin on the right, where the panel lives. Below 64rem the panel falls back to a
+   static strip above the content. */
 .side-menu {
-    flex: 0 0 14rem; display: flex; flex-direction: column; gap: .3rem;
-    padding: 0 0 .7rem; position: sticky; top: 3.6rem; /* under the sticky top bar */
+    position: fixed; top: 4rem; right: .7rem; width: 12rem; z-index: 20;
+    display: flex; flex-direction: column; gap: .3rem; padding: 0 0 .7rem;
 }
 .side-menu .set { display: flex; flex-direction: column; gap: .2rem; font-weight: 600; padding: 0 .8rem; }
 .side-menu select {
@@ -75,7 +75,9 @@ body {
 }
 .side-menu .hint { color: var(--ink-soft); font-size: .74rem; padding: 0 .8rem; }
 
-@media (max-width: 60rem) { .main-row { flex-direction: column; } .side-menu { position: static; flex-basis: auto; align-self: stretch; } }
+@media (max-width: 64rem) {
+    .side-menu { position: static; width: auto; margin: .8rem 1rem 0; }
+}
 
 /* The Docker/Podman switch and the danger line under it (issue 27). The checkbox and its warning
    stack in a column so the warning sits right below the box, as asked. */
@@ -124,8 +126,10 @@ body {
 
 /* ===== Layout ===== */
 
-main { max-width: 78rem; margin: .8rem auto 0; padding: 0 1rem;
+main { margin: .8rem 13.5rem 0 1rem;   /* the right margin IS the border area where the
+       fixed .side-menu lives (issue 31): the table stays full width like the Monlog page. */
        display: flex; flex-direction: column; gap: .9rem; }
+@media (max-width: 64rem) { main { margin-right: 1rem; } }
 
 .card { background: var(--card); border: 1px solid var(--line);
         border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden; }

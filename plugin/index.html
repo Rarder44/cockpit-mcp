@@ -44,10 +44,39 @@
          Hidden the moment the daemon answers. -->
     <div id="banner" class="banner banner-down" hidden></div>
 
-    <main>
-        <!-- ===== Commands + the settings side menu beside them (issue 29) ===== -->
-        <div class="main-row">
+    <!-- The system settings panel (issue 24; pinned to the right border area by issue 31): small
+         floating card, tier and mode belong to the whole daemon. Changing a dropdown is saved
+         by the daemon immediately. Before <main> so on narrow screens it falls back to a strip
+         above the table. -->
+    <aside class="card side-menu">
+        <div class="card-head"><h2>Settings</h2></div>
+        <label class="set">tier
+            <select id="set-tier">
+                <option value="read_only">read_only</option>
+                <option value="user">user</option>
+                <option value="admin">admin</option>
+            </select>
+        </label>
+        <span class="hint">what a command may touch</span>
+        <label class="set">mode
+            <select id="set-mode">
+                <option value="approval">approval</option>
+                <option value="auto">auto</option>
+            </select>
+        </label>
+        <span class="hint">whether each command asks you first</span>
+        <!-- Container runtime sockets (issue 27): off = hidden from the sandbox, read-only stays safe.
+             On = mounted, and the danger line below appears. One switch covers Docker AND Podman. -->
+        <span class="docker-set">
+            <label class="set" title="When off, Docker and Podman sockets are hidden from the sandbox, so a read-only command cannot run commands inside a container.">
+                <input type="checkbox" id="set-docker"> Docker / Podman
+            </label>
+            <span id="docker-warn" class="danger-warn" hidden>&#9888; warning: Docker and Podman are not mounted read-only &mdash; a read-only command could run commands inside a container</span>
+        </span>
+    </aside>
 
+    <main>
+        <!-- ===== Commands: full width like the Monlog page (issue 31) ===== -->
         <section class="card">
             <div class="card-head">
                 <h2>Commands</h2>
@@ -66,38 +95,6 @@
                 </div>
             </div>
         </section>
-
-        <!-- The system settings (issue 24, moved into this side menu by issue 29): tier and mode
-             belong to the whole daemon, not to a client. Changing a dropdown is saved by the
-             daemon immediately. -->
-        <aside class="card side-menu">
-            <div class="card-head"><h2>Settings</h2></div>
-            <label class="set">tier
-                <select id="set-tier">
-                    <option value="read_only">read_only</option>
-                    <option value="user">user</option>
-                    <option value="admin">admin</option>
-                </select>
-            </label>
-            <span class="hint">what a command may touch</span>
-            <label class="set">mode
-                <select id="set-mode">
-                    <option value="approval">approval</option>
-                    <option value="auto">auto</option>
-                </select>
-            </label>
-            <span class="hint">whether each command asks you first</span>
-            <!-- Container runtime sockets (issue 27): off = hidden from the sandbox, read-only stays safe.
-                 On = mounted, and the danger line below appears. One switch covers Docker AND Podman. -->
-            <span class="docker-set">
-                <label class="set" title="When off, Docker and Podman sockets are hidden from the sandbox, so a read-only command cannot run commands inside a container.">
-                    <input type="checkbox" id="set-docker"> Docker / Podman
-                </label>
-                <span id="docker-warn" class="danger-warn" hidden>&#9888; warning: Docker and Podman are not mounted read-only &mdash; a read-only command could run commands inside a container</span>
-            </span>
-        </aside>
-
-        </div><!-- /.main-row -->
 
         <!-- ===== Incoming commands that wait for a human, below the table ===== -->
         <section id="approvals" class="card approvals" hidden>
