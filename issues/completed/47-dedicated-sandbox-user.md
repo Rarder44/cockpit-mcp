@@ -53,9 +53,11 @@ exploitable as shipped, but the gid must not be there. install.sh now creates th
 group first (groupadd -r / addgroup -S) and repairs an existing account whose primary group is
 wrong (usermod -g).
 
-## Live verification (user tier, v35)
-own home writable; /home/neo NOT writable; docker.sock connect blocked; /run/cockpit-mcp punched
-empty. Pending after v36: gid = cockpit-mcp.
+## Live verification
+v35: own home writable; /home/neo NOT writable; docker.sock connect blocked; /run/cockpit-mcp
+punched empty. v36: account repaired (passwd gid 986). v37 FINAL: inside the sandbox
+`uid=997(cockpit-mcp) gid=986(cockpit-mcp) gruppi=986(cockpit-mcp)` - the real primary group,
+crontab gone; own home writable, /home/neo blocked, cron spool blocked (call 73). CLOSED.
 
 ## Follow-up 3 (v37): the recipe used the uid NUMBER as the group
 After v36 the account was repaired (primary gid 986 = cockpit-mcp group) but the sandbox still
