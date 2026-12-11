@@ -82,6 +82,9 @@
             <div class="card-head">
                 <h2>Commands</h2>
                 <span id="calls-count" class="count"></span>
+                <!-- issue 42: wipe the recorded history; one delete per row, no confirmation,
+                     the same stance as Approve all / Deny all (issue 26). -->
+                <button id="calls-clear" type="button" class="btn btn-ghost" title="Delete every recorded command">Delete all</button>
             </div>
             <div class="table">
                 <div class="thead">

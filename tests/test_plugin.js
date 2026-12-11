@@ -206,6 +206,17 @@ get("appr-all-no").fire("click");
 check("deny-all sent reject for every parked id", [7, 8, 9].every(function (id) {
     return sent.some(function (m) { return m.cmd === "reject" && m.id === id; }); }), sent);
 
+console.log("=== the Delete all button wipes the recorded history (issue 42)");
+clearSent();
+fire("message", JSON.stringify({ calls: [{ id: 41, argv: ["a"], tier: "read_only" },
+                                          { id: 42, argv: ["b"], tier: "read_only" }] }));
+get("calls-clear").fire("click");
+check("one delete was sent per recorded call",
+      sent.some(function (m) { return m.cmd === "delete" && m.id === 41; })
+      && sent.some(function (m) { return m.cmd === "delete" && m.id === 42; }), sent);
+check("the table is empty right away", /No commands recorded/.test(get("calls").innerHTML),
+      get("calls").innerHTML);
+
 console.log("=== a row expanded while pending gets its output once it lands in the history (issue 38)");
 clearSent();
 fire("message", JSON.stringify({ event: "pending", id: 21, argv: ["whoami"], tier: "read_only" }));

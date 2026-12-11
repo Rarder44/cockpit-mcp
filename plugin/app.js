@@ -513,6 +513,13 @@ function onRowAction(act, id, btn) {
 function attachEvents() {
     $("refresh").addEventListener("click", load);
     $("log-refresh").addEventListener("click", loadLog);
+    // issue 42: delete the whole recorded history — the same per-id command the row buttons
+    // send, once per recorded call. Optimistic: the table empties now.
+    $("calls-clear").addEventListener("click", function () {
+        calls.forEach(function (c) { send({ cmd: "delete", id: Number(c.id) }); });
+        calls = [];
+        render();
+    });
     // Il pulsante e' sia "check" sia "install" (issue 30): blu = c'e' una release, un secondo
     // clic avvia l'installazione. Il banner giallo con Install/Later non c'e' piu'.
     $("btn-check-ver").addEventListener("click", function () {

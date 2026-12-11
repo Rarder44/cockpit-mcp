@@ -151,6 +151,7 @@ main { margin: .8rem 13.5rem 0 1rem;   /* the right margin IS the border area wh
     padding: .6rem 1rem; border-bottom: 1px solid var(--line);
 }
 .card-head h2 { font-size: .95rem; margin: 0; }
+.card-head .btn { margin-left: auto; }   /* issue 42: the Delete all button sits top right */
 .count { color: var(--ink-soft); font-size: .78rem; }
 .count.hint { font-style: italic; }
 
