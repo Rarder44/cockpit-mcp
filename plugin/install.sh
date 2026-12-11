@@ -155,6 +155,51 @@ else
     fi
 fi
 
+echo "--- sandbox user (issue 47)"
+# The user tier runs as a dedicated system account: it is in no supplementary groups (the host's
+# standard user might be - measured: neo is in the docker group) and its own home is the only
+# writable place, so the model cannot touch the operator's personal files.
+SANDBOX_USER=cockpit-mcp
+SANDBOX_HOME=/home/cockpit-mcp
+if id -u "$SANDBOX_USER" >/dev/null 2>&1; then
+    note "$SANDBOX_USER already exists"
+elif command -v useradd >/dev/null 2>&1; then
+    run "create $SANDBOX_USER" useradd -r -m -d "$SANDBOX_HOME" -s /usr/sbin/nologin "$SANDBOX_USER"
+elif command -v adduser >/dev/null 2>&1; then
+    # busybox adduser: -S system, -D no password, -H no home; the home is created below anyway
+    run "create $SANDBOX_USER" adduser -S -D -H -s /usr/sbin/nologin "$SANDBOX_USER"
+else
+    note "no useradd/adduser on this host: create $SANDBOX_USER by hand"
+fi
+if [ ! -d "$SANDBOX_HOME" ]; then
+    run "create $SANDBOX_HOME" mkdir -p "$SANDBOX_HOME"
+fi
+if id -u "$SANDBOX_USER" >/dev/null 2>&1 && [ -d "$SANDBOX_HOME" ]; then
+    if [ "$DRY" = 1 ]; then
+        echo "  [dry]   chown $SANDBOX_HOME"; ok=$((ok+1))
+    else
+        chown -R "$SANDBOX_USER" "$SANDBOX_HOME" 2>/dev/null \
+            && say "chown $SANDBOX_HOME" || note "chown $SANDBOX_HOME failed; fix by hand"
+    fi
+fi
+
+# Targeted migration of an existing config (issue 47): add user_name if absent, repoint user_home
+# only when it is still the old default. An operator who changed it gets a note, never an edit.
+if [ -f "$CONF" ]; then
+    if grep -q '^\[sandbox\]' "$CONF"; then
+        if ! grep -q '^user_name' "$CONF"; then
+            run "add user_name to [sandbox]" sed -i "/^\[sandbox\]/a user_name = $SANDBOX_USER" "$CONF"
+        fi
+        if grep -q '^user_home = /home$' "$CONF"; then
+            run "repoint user_home" sed -i "s|^user_home = /home$|user_home = $SANDBOX_HOME|" "$CONF"
+        elif grep -q '^user_home' "$CONF"; then
+            note "user_home was set deliberately; leaving it alone (issue 47)"
+        fi
+    else
+        note "no [sandbox] section in $CONF; add user_name/user_home by hand (issue 47)"
+    fi
+fi
+
 echo "--- systemd unit"
 if command -v systemctl >/dev/null 2>&1; then
     if [ "$DRY" = 1 ]; then

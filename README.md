@@ -20,8 +20,9 @@ external LLM  --MCP-->  daemon (systemd service)  <--unix socket--  Cockpit page
 
 - **Three privilege tiers.** `read_only` runs as root inside a bubblewrap sandbox: it can read
   anything on the host but writes fail with `EROFS` from the kernel, `CAP_KILL` is dropped, and the
-  sandbox gets its own PID namespace so host processes cannot be signalled at all. `user` runs as an
-  unprivileged uid with its own home writable.
+  sandbox gets its own PID namespace so host processes cannot be signalled at all. `user` runs as
+  a dedicated system account (`cockpit-mcp`, created by the installer): no supplementary groups,
+  and the only writable place is its own home — never the operator's personal files.
   `admin` is unsandboxed.
 - **Container sockets stay hidden unless the operator enables them on the page** (issue 27). When
   enabled, the sandbox's `/run/docker.sock` is not the real socket but a **read-only proxy** owned

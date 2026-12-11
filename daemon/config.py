@@ -62,12 +62,16 @@ def load(path=None):
         cfg["unshare_net"] = get("sandbox", "unshare_net", lambda v: v.lower() in ("true", "1", "yes"))
         cfg["user_uid"] = get("sandbox", "user_uid", int)
         cfg["user_home"] = get("sandbox", "user_home", str)
+        # user_name is new (issue 47), so an older config.ini keeps working: empty string, not a
+        # missing key, and the legacy user_uid stays the fallback.
+        cfg["user_name"] = cp.get("sandbox", "user_name", fallback="").strip()
     else:
         cfg["bwrap_path"] = "bwrap"
         cfg["drop_caps"] = True
         cfg["unshare_net"] = False
         cfg["user_uid"] = None
         cfg["user_home"] = None
+        cfg["user_name"] = ""
 
     # auth is new in phase 5; an older config.ini keeps working with the safe default
     if cp.has_section("auth"):
@@ -79,6 +83,16 @@ def load(path=None):
     # container sockets (issue 27): a page toggle, persisted in the DB like tier/mode. Default off
     # (the sockets are hidden), which is the safe state; the page can enable them knowingly.
     cfg["expose_container_sockets"] = False
+
+    # issue 47: resolve the dedicated sandbox account name to a uid. An empty or unknown name
+    # keeps the legacy user_uid value, so an old config.ini behaves exactly as before.
+    if cfg.get("user_name"):
+        import pwd
+        try:
+            cfg["user_uid"] = pwd.getpwnam(cfg["user_name"]).pw_uid
+        except KeyError:
+            print(f"[config] user_name {cfg['user_name']!r} does not exist on this host; "
+                  f"falling back to user_uid={cfg.get('user_uid')}", file=sys.stderr)
 
     for k, v in cfg.items():
         if v is None:

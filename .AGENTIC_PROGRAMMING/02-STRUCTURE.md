@@ -38,6 +38,7 @@ Plain scripts, one feature each, fail fast, no framework. See `05-RUN-AND-TEST.m
 | `test_control_socket.py` | the page can read the history over the unix socket, a second daemon cannot steal the socket, and the socket is connectable by non-root (issue 19) |
 | `test_daemon_log.py` | the daemon tees its output to `[daemon] log_path` (0644) so the page can show it; an old config.ini without the key still loads (issue 20) |
 | `test_sandbox.py` | the tiers contain the command — **needs root** to mean anything |
+| `test_user_name.py` | the dedicated sandbox account name resolves to a uid, with the legacy `user_uid` as fallback (`python3 tests/test_user_name.py`) |
 | `test_docker_ro_proxy.py` | the read-only Docker proxy: allowlisted GETs relay, writes 403 and never reach the fake dockerd, pipelined smuggle dropped (`python3 tests/test_docker_ro_proxy.py`, no root/docker needed) |
 | `test_approval.py` | park, approve, reject with a reason, timeout |
 | `test_identity.py` | the token decides the tier; two clients, same command, different results |
