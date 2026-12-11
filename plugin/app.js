@@ -327,10 +327,12 @@ function onLine(text) {
             var docker = !!msg.expose_container_sockets;
             $("set-docker").checked = docker;
             $("docker-warn").hidden = !docker;
-            // l'indirizzo MCP (issue 25): accanto al token, copiabile nell'LLM client.
-            // 0.0.0.0 non e' un indirizzo raggiungibile: si usa l'host della pagina.
+            // l'indirizzo MCP (issue 25, fix issue 33): accanto al token, copiabile nell'LLM client.
+            // Il daemon non conosce l'host con cui il browser ha raggiunto Cockpit: qualunque
+            // host parta (0.0.0.0, [::], 127.0.0.1…) viene sostituito con l'host della pagina;
+            // porta e path restano.
             if (msg.mcp_url) {
-                var url = String(msg.mcp_url).replace(/\/\/(0\.0\.0\.0|\[::\])/, "//" + location.hostname);
+                var url = String(msg.mcp_url).replace(/^(https?:\/\/)(?:\[[^\]]*\]|[^:\/]+)/, "$1" + location.hostname);
                 $("addr-input").value = url;
             }
         }

@@ -19,17 +19,18 @@
             <h1>MCP</h1>
             <span class="sub">model commands, watched by a human</span>
         </div>
+        <!-- The MCP address (issue 25, moved first by issue 33): what to paste into the LLM
+             client, before the token. -->
+        <div class="addrbox" title="The MCP server address (Streamable HTTP). Add the token above as the Bearer token.">
+            <input id="addr-input" type="text" readonly class="token-input" placeholder="address loading…">
+            <button id="addr-copy" type="button" class="btn btn-ghost" title="Copy the address">&#10697;</button>
+        </div>
         <!-- The one Bearer token of this system (issue 24): shown so it can be copied into the
              MCP client, regenerable with the little button. -->
         <div class="tokenbox" title="Your MCP servers authenticate with this token (Bearer)">
             <input id="token-input" type="text" readonly class="token-input" placeholder="token loading…">
             <button id="token-copy" type="button" class="btn btn-ghost" title="Copy the token">&#10697;</button>
             <button id="token-regen" type="button" class="btn btn-ghost" title="Regenerate: the old token stops working">&#8635;</button>
-        </div>
-        <!-- The MCP address (issue 25): what to paste into the LLM client, next to the token. -->
-        <div class="addrbox" title="The MCP server address (Streamable HTTP). Add the token above as the Bearer token.">
-            <input id="addr-input" type="text" readonly class="token-input" placeholder="address loading…">
-            <button id="addr-copy" type="button" class="btn btn-ghost" title="Copy the address">&#10697;</button>
         </div>
         <div class="tools">
             <input type="search" id="search" class="search" placeholder="Filter commands…">
