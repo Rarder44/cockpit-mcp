@@ -55,3 +55,12 @@ relayed. The smuggling test (GET + pipelined POST in one write) passes.
 
 Live verification pending the next host update: checkbox on -> `docker ps` works through the
 proxy, `docker exec nosuchcontainer x` refused with 403 by the proxy (not by dockerd).
+## Follow-up (same day): the v30 release shipped without docker_ro_proxy.py
+tools/generate_install.sh has an explicit file list; the new module was not added to it, so the
+first release containing the proxy (v30) produced a zip missing daemon/docker_ro_proxy.py. The
+update installed it, the daemon died with an ImportError at startup, and the page fell back to
+its "Install the daemon" banner. Fixed: the module is in the list, and test_generate_install.sh
+now fails if ANY daemon/*.py of the repo is missing from the zip (the old check only looked at
+main.py and control.py, which is how this slipped through). Also a comment in config-DEFAULT.ini
+about the second socket in the run dir - which doubles as the shipped-file change CI's skip logic
+needs to publish the fix (it only counts plugin/, daemon/, config-DEFAULT.ini).

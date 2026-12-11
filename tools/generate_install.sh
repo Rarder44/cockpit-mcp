@@ -48,6 +48,7 @@ files=(
     daemon/approval.py
     daemon/executor.py
     daemon/mcp_http.py
+    daemon/docker_ro_proxy.py
     config-DEFAULT.ini
 )
 

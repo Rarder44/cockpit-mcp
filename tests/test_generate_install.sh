@@ -32,7 +32,13 @@ trap 'rm -rf "$WORK"' EXIT
 python3 -m zipfile -e "dist/cockpit-mcp-v${V}.zip" "$WORK"
 
 check "zip has the page files"            $([ -f "$WORK/plugin/index.html" ] && [ -f "$WORK/plugin/app.js" ] && [ -f "$WORK/plugin/version.js" ]; echo $?)
-check "zip has the daemon"                $([ -f "$WORK/daemon/main.py" ] && [ -f "$WORK/daemon/control.py" ]; echo $?)
+# every daemon module of the repo must be in the zip: v30 shipped without docker_ro_proxy.py and
+# the daemon died with an ImportError on the first update after it (issue 44).
+miss=0
+for f in daemon/*.py; do
+    [ -f "$WORK/$f" ] || { miss=1; echo "  missing from zip: $f"; }
+done
+check "zip has every daemon/*.py module" $miss
 check "zip has the config default"        $([ -f "$WORK/config-DEFAULT.ini" ]; echo $?)
 check "zip has no __pycache__"            $(find "$WORK" -name __pycache__ | grep -q .; [ $? -eq 1 ]; echo $?)
 check "staged version.js has VERSION $V"      $(grep -q "^var VERSION = \"$V\";" "$WORK/plugin/version.js"; echo $?)
