@@ -133,8 +133,11 @@ host = len([d for d in os.listdir("/proc") if d.isdigit()])
 check("host processes stay visible", inside >= host - 2, f"{inside} vs {host}")
 
 print("=== read_only: signals are blocked, which is the part a ro mount does not give")
-# The victim must be owned by ANOTHER uid: kill() on a same-uid process succeeds without CAP_KILL,
-# so a root-owned victim would report success no matter what we dropped.
+# Two victims. The nobody-owned one proves the CAP_KILL drop; the root-owned one proves the
+# --unshare-pid fix: kill() on a same-uid process succeeds WITHOUT CAP_KILL, so before the fix a
+# root-owned host process was signalable no matter what capsh dropped (measured in
+# issues/sandbox-can-signal-root-host-processes.md). Inside the child pid namespace the host pid
+# is not addressable, so kill() fails with ESRCH.
 if shutil.which("setpriv") is None:
     skip("signal blocking", "setpriv not installed")
 else:
@@ -147,6 +150,12 @@ else:
     else:
         check("cannot signal another uid's process", r.exit_code != 0, r.output)
     nobody.kill(); nobody.wait()
+
+    root_victim = subprocess.Popen(["sleep", "30"])
+    time.sleep(0.5)
+    r = executor.run(["/bin/sh", "-c", f"kill -0 {root_victim.pid}"], tier="read_only", cfg=CFG)
+    check("cannot signal a root-owned host process (pid namespace)", r.exit_code != 0, r.output)
+    root_victim.kill(); root_victim.wait()
 
 print("=== admin tier is genuinely unsandboxed")
 r = executor.run(["/bin/sh", "-c", "echo x > /tmp/cockpit-mcp-admin"], tier="admin", cfg=CFG)

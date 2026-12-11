@@ -69,6 +69,7 @@ The Cockpit page. No build step — copy the directory and it works.
 | `remote-sandbox-test.sh` | Runs the suite on the target container over ssh: installs bubblewrap/python3/bash, uploads the suite, runs it as root. `tools/remote-sandbox-test.sh` |
 | `probe-proc-write.sh` + `probe-proc-remote.sh` | Which bwrap option actually stops root writing through `/proc`. The payload half is scp'd because heredocs do not survive sshpass. `tools/probe-proc-write.sh` |
 | `probe-capkill-remote.sh` | Tests whether `CAP_KILL` can be dropped while keeping read access. Victim must be owned by a **different** uid, else `kill` succeeds anyway. `tools/probe-capkill-remote.sh` (needs `libcap-utils`, `setpriv`) |
+| `probe-killfix-remote.sh` | Measured the fix for the signal hole (issues/sandbox-can-signal-root-host-processes.md): four variants side by side, won by `--unshare-pid`. `tools/probe-killfix-remote.sh` |
 | `probe-recipe-remote.sh` | Verifies the final read-only argument list, including that the `--tmpfs /run/dbus` punch must be conditional. Run as root on the target. |
 | `generate_install.sh` | Builds the release artifacts in `dist/`: `install.sh` (pure installer, only its VERSION/REPO lines change per release) and `cockpit-mcp-vN.zip` (plugin + daemon + config, VERSION/UPDATE_REPO injected). Port of cockpit-avahi's tool. `bash tools/generate_install.sh [-V N] [-R owner/repo]` |
 | `remote.env` / `remote.env.example` | Credentials for the remote test/probe scripts (HOST/PORT/USER/PASS). The real `remote.env` is gitignored; the example is the template to copy. |

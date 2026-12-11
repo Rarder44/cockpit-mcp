@@ -20,16 +20,35 @@ SSHPASS=$(command -v sshpass || echo /tmp/bwrapdl/root/usr/bin/sshpass)
 SSH_OPTS="-p $PORT -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ConnectTimeout=10"
 SCP_OPTS="-P $PORT -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
 
-[ -x "$SSHPASS" ] || { echo "sshpass not found"; exit 1; }
-rsh() { "$SSHPASS" -p "$PASS" ssh $SSH_OPTS "$USER@$HOST" "$@" 2>&1 | grep -v "Permanently added"; }
+# Transport: sshpass when available, otherwise tools/ssh-run.py (pty password feeder).
+# File sync without scp goes as base64 chunks, because a single ssh command argument is capped
+# at ~128 KB (MAX_ARG_STRLEN).
+if [ -x "$SSHPASS" ]; then
+    rsh() { "$SSHPASS" -p "$PASS" ssh $SSH_OPTS "$USER@$HOST" "$@" 2>&1 | grep -v "Permanently added"; }
+else
+    rsh() { python3 "$(dirname "$0")/ssh-run.py" "$@" 2>&1; }
+    sync_files() {
+        local b64 i
+        b64=$(tar czf - -C "$HERE" daemon tests plugin config-DEFAULT.ini | base64 -w0)
+        rsh "rm -rf $REMOTE && mkdir -p $REMOTE && : > /tmp/cockpit-mcp-sync.b64" >/dev/null
+        for ((i=0; i<${#b64}; i+=60000)); do
+            rsh "printf '%s' '${b64:i:60000}' >> /tmp/cockpit-mcp-sync.b64" >/dev/null || return 1
+        done
+        rsh "base64 -d /tmp/cockpit-mcp-sync.b64 | tar xzf - -C $REMOTE && rm /tmp/cockpit-mcp-sync.b64"
+    }
+fi
 
 TESTS=("$@")
 [ ${#TESTS[@]} -gt 0 ] || TESTS=($(cd "$HERE" && ls tests/test_* 2>/dev/null))
 
 echo "=== syncing daemon/, tests/ and config-DEFAULT.ini to $HOST"
-rsh "rm -rf $REMOTE && mkdir -p $REMOTE" >/dev/null
-"$SSHPASS" -p "$PASS" scp -rq $SCP_OPTS "$HERE/daemon" "$HERE/tests" "$HERE/plugin" \
-    "$HERE/config-DEFAULT.ini" "$USER@$HOST:$REMOTE/" 2>&1 | grep -v "Permanently added"
+if [ -x "$SSHPASS" ]; then
+    rsh "rm -rf $REMOTE && mkdir -p $REMOTE" >/dev/null
+    "$SSHPASS" -p "$PASS" scp -rq $SCP_OPTS "$HERE/daemon" "$HERE/tests" "$HERE/plugin" \
+        "$HERE/config-DEFAULT.ini" "$USER@$HOST:$REMOTE/" 2>&1 | grep -v "Permanently added"
+else
+    sync_files
+fi
 rsh "ls $REMOTE"
 
 echo

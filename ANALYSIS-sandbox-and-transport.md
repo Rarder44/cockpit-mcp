@@ -211,6 +211,14 @@ Two SKIPs remain, and neither can be closed on this target because it simply has
    rather than a failure. The only mitigations would be dropping `CAP_KILL` (which would also break
    reading as root) or a separate PID namespace (which would break the exact view).
 
+   **UPDATE (issues/sandbox-can-signal-root-host-processes.md, 2026-12-12): this "not fixable" was
+   wrong.** The exact view does NOT require a shared PID namespace: the ro-bound `/proc` still lists
+   every host process under `--unshare-pid` (measured: 24 entries inside vs 21 on the host), only
+   `kill` loses the ability to address them (ESRCH). `--unshare-pid` is now in the read_only recipe;
+   own children stay killable. The non-root-uid alternatives were measured and rejected: bwrap 0.12.0
+   refuses to start with ambient or file capabilities when it is not setuid
+   ("Unexpected capabilities but not setuid"). See `tools/probe-killfix-remote.sh` for the matrix.
+
 
 
 ## 3. Auto mode for every tier — accepted, with one consequence

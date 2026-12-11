@@ -9,6 +9,11 @@ exist because a plausible alternative was proven unsafe. See ANALYSIS-sandbox-an
                          host. The ro bind still shows every host process, so the view stays exact.
   --dev /dev             minimal /dev, so there is no block device to write raw to.
   --tmpfs /tmp           the writable exception.
+  --unshare-pid          the tier runs as real root, and kill() on a same-uid process needs no
+                         CAP_KILL: without this, sandbox root could signal any root-owned host
+                         process (measured, see issues/sandbox-can-signal-root-host-processes.md).
+                         A child pid namespace makes every host pid unaddressable, while the
+                         ro-bound /proc still lists all host processes, so `ps` stays truthful.
   --tmpfs /run/dbus      hides the system bus. Required because a read-only mount does NOT stop
                          connect() on a unix socket - measured. Must be conditional: bwrap aborts
                          the whole sandbox if the mountpoint does not exist.
@@ -130,6 +135,8 @@ def build(argv, tier, cfg, uid=None):
         base += _container_socket_masks()
 
     if tier == "read_only":
+        # host pids must not be signalable: see the --unshare-pid note in the module docstring
+        base.append("--unshare-pid")
         base += _punches()
         capsh = shutil.which("capsh") if cfg.get("drop_caps", True) else None
         if capsh is None:

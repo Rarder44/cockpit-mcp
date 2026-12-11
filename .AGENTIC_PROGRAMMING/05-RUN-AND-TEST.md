@@ -70,7 +70,7 @@ What each section means:
 | 2 exact view | host processes, `/etc/passwd`, `/usr/bin`, host binaries against host glibc |
 | 3 unix socket | the D-Bus hole, with a read-write control case so a refusal cannot be a false negative |
 | 4 resource limits | a runaway loop is killable inside the sandbox |
-| 5 non-filesystem effects | signals as root, and that a ro-bound dir is readable but unwritable |
+| 5 non-filesystem effects | signals: a root-owned host pid is unreachable (the `--unshare-pid` fix) while own children stay killable, and a ro-bound dir is readable but unwritable |
 
 Reading the summary: **FAIL is not always a defect.** The socket `CONNECTED` result is a measured
 property of read-only mounts, not a bug in our code — the fix is the `--tmpfs` punch, which the suite
@@ -81,8 +81,10 @@ verifies separately. Read the line, not just the count.
 1. **A control case is mandatory.** Any "blocked" result must be paired with proof that the action
    succeeds outside the sandbox. `/proc/1/mem` and `/proc/1/oom_score_adj` looked blocked and were
    simply refused everywhere.
-2. **For `kill` tests the victim must be owned by a different uid.** `kill()` on a same-uid process
-   succeeds without `CAP_KILL`, so a root-owned victim reports success no matter what you dropped.
+2. **For `kill` tests the victim matters.** kill() on a same-uid process succeeds without
+   `CAP_KILL`, so a root-owned victim proves nothing about the cap drop. And since the signal fix,
+   host pids are unaddressable from the sandbox anyway (`--unshare-pid`): use a victim pid captured
+   OUTSIDE the sandbox, never pid 1 — inside, pid 1 is the sandbox's own init.
 3. **Never put a test socket under `/tmp`** — the sandbox tmpfs-es over it, so `connect()` fails with
    `ENOENT` and looks like a pass while proving nothing.
 4. **A listener must stay alive.** An exited listener gives `ECONNREFUSED`, which says nothing about
@@ -99,6 +101,7 @@ verifies separately. Read the line, not just the count.
 | `tools/extract-rpm.py` | extract an RPM without root and without `cpio`; used to get `bwrap` and `sshpass` onto a machine where they could not be installed |
 | `tools/probe-proc-write.sh` | which bwrap option stops root writing through `/proc` |
 | `tools/probe-capkill-remote.sh` | whether `CAP_KILL` can be dropped while keeping read access |
+| `tools/probe-killfix-remote.sh` | the four variants measured for the signal hole; `--unshare-pid` won |
 | `tools/probe-recipe-remote.sh` | the final read-only argument list, including the conditional punch |
 
 The probe scripts run on the target; their payloads are scp'd. The target address and credentials

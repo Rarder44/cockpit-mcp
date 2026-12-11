@@ -19,8 +19,9 @@ external LLM  --MCP-->  daemon (systemd service)  <--unix socket--  Cockpit page
 ## What it gives you
 
 - **Three privilege tiers.** `read_only` runs as root inside a bubblewrap sandbox: it can read
-  anything on the host but writes fail with `EROFS` from the kernel, and `CAP_KILL` is dropped so it
-  cannot signal host processes. `user` runs as an unprivileged uid with its own home writable.
+  anything on the host but writes fail with `EROFS` from the kernel, `CAP_KILL` is dropped, and the
+  sandbox gets its own PID namespace so host processes cannot be signalled at all. `user` runs as an
+  unprivileged uid with its own home writable.
   `admin` is unsandboxed.
 - **Two execution modes.** `auto` runs commands immediately. `approval` parks each one until a human
   decides on the page, with an optional typed reason that goes back to the model verbatim.

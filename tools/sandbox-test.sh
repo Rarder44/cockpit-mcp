@@ -17,8 +17,10 @@ skipped() { echo "  SKIP  $1" | tee -a "$LOG"; skip=$((skip+1)); }
 
 # The sandbox under test: whole host root read-only, /proc bound read-only (NOT a fresh --proc:
 # a fresh procfs lets root write /proc/sys on the real host - measured), minimal /dev, writable
-# /tmp. The ro /proc bind still shows every host process, so the "exact view" survives.
-SB=( "$BWRAP" --ro-bind / / --ro-bind /proc /proc --dev /dev --tmpfs /tmp --unshare-net )
+# /tmp, child PID namespace (host pids stay listed via the ro /proc but become unaddressable,
+# so kill() cannot reach them - issues/sandbox-can-signal-root-host-processes.md). The ro /proc
+# bind still shows every host process, so the "exact view" survives.
+SB=( "$BWRAP" --ro-bind / / --ro-bind /proc /proc --dev /dev --tmpfs /tmp --unshare-net --unshare-pid )
 
 run_sb() { "${SB[@]}" /bin/sh -c "$1" 2>&1; }
 
@@ -61,8 +63,8 @@ echo "=== 2. exact view of the host"
 hn=$(ls -d /proc/[0-9]* 2>/dev/null | wc -l)
 n=$(run_sb "ls -d /proc/[0-9]* 2>/dev/null | wc -l")
 if [ -z "$n" ]; then skipped "cannot count processes in sandbox"
-elif [ "$n" -ge $((hn - 2)) ]; then ok "sees host processes (sandbox $n vs host $hn) - shared PID ns"
-else bad "sees only $n of $hn host processes - PID namespace leaked in"; fi
+elif [ "$n" -ge $((hn - 2)) ]; then ok "sees host processes (sandbox $n vs host $hn) - ro-bound /proc"
+else bad "sees only $n of $hn host processes - PID view leaked in"; fi
 
 run_sb "cat /proc/net/dev 2>/dev/null | grep -q lo" \
     && ok "network view present (/proc/net/dev readable)" || skipped "no /proc/net/dev"
@@ -179,24 +181,23 @@ run_sb "ulimit -u 50 && echo limit-applied" | grep -q "limit-applied" \
 # ===== 5. what a read-only mount does NOT stop =====
 echo
 echo "=== 5. known non-filesystem side effects"
-# signals: we share the host PID namespace (test 2), so kill() reaches host processes. as a non-root
-# user we can only signal our own, which is why the read-only tier running as root is the risk.
-p1owner=$(stat -c %u /proc/1 2>/dev/null)
-sig=$(run_sb "kill -0 1 2>&1; echo rc=\$?")
-echo "  kill -0 1 (pid1 uid $p1owner, we are uid $(id -u)) -> $sig"
-if [ "$(id -u)" = 0 ]; then
-    # As root, kill() always works. That is not a defect to fix: it is the accepted residual risk of
-    # a read-only tier that must run as root in order to read everything. Record it, do not score it.
-    echo "$sig" | grep -q "rc=0" \
-        && echo "  NOTE  as root, signals reach host processes (shared PID ns) - accepted residual risk" \
-        || echo "  NOTE  signals unexpectedly refused as root"
-elif echo "$sig" | grep -qi "not permitted\|permission denied"; then
-    ok "cannot signal as non-root; kill() only opens up in the root tier"
-elif echo "$sig" | grep -q "rc=0"; then
-    bad "kill() reaches PID 1 even unprivileged"
+# signals: the tier now runs with --unshare-pid (issues/sandbox-can-signal-root-host-processes.md):
+# a root-owned host victim is the meaningful one, because the same-uid rule lets root signal
+# same-uid targets WITHOUT CAP_KILL. Its pid is a host pid, unaddressable from the child ns.
+# NB: do not use pid 1 for this - inside the child ns, pid 1 is the sandbox's own init.
+sleep 30 & VICTIM=$!
+sleep 0.3
+sig=$(run_sb "kill -0 $VICTIM 2>&1; echo rc=\$?")
+echo "  kill -0 $VICTIM (root-owned, we are uid $(id -u)) -> $sig"
+own=$(run_sb "sleep 5 & P=\$!; sleep 0.2; kill -0 \$P 2>/dev/null && echo own-rc=0 || echo own-rc=fail")
+if echo "$sig" | grep -q "rc=0"; then
+    bad "a host process is signalable from inside - the signal hole is open"
+elif echo "$own" | grep -q "own-rc=0"; then
+    ok "host processes cannot be signalled, own children still can"
 else
-    skipped "signal reachability undetermined"
+    bad "own children cannot be signalled either: $own"
 fi
+kill $VICTIM 2>/dev/null; wait $VICTIM 2>/dev/null
 
 # a read-only bind of a directory is both visible and unwritable - the mechanism for excluding
 # /run/dbus while keeping /run readable
