@@ -58,7 +58,20 @@ stream = io.StringIO()
 tee = main._Tee(stream, f)
 tee.write("[main] hello\n")
 check("the tee reaches the original stream", stream.getvalue() == "[main] hello\n")
-check("the tee reaches the file", "[main] hello" in open(log).read())
+logged = open(log).read()
+check("the tee reaches the file", "[main] hello" in logged)
+# issue 40: the FILE gets a timestamp, the terminal does not
+check("the logged line starts with an ISO timestamp",
+      re.match(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:?\d{0,2} \[main\] hello", logged) is not None,
+      logged)
+check("the terminal line has no timestamp", stream.getvalue().startswith("[main]"))
+# a line split across writes (print() does this) still gets exactly one timestamp
+tee.write("[main] split")
+tee.write(" line\n")
+logged = open(log).read()
+check("a split line is timestamped once",
+      logged.count("[main] split line") == 1
+      and re.search(r"\d{4}-\d{2}-\d{2}T\S+ \[main\] split line", logged) is not None, logged)
 f.close()
 
 print("=== open_log on an unusable path is a warning, not a crash")

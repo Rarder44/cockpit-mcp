@@ -6,6 +6,7 @@
 import os
 import secrets
 import sys
+from datetime import datetime
 
 from . import config, control, db, mcp_http
 
@@ -14,16 +15,29 @@ from . import config, control, db, mcp_http
 
 class _Tee:
     """print() to the original stream AND the log file. The terminal keeps working, the page
-    reads the file. A write to the file that fails is swallowed: the log is a convenience."""
+    reads the file. A write to the file that fails is swallowed: the log is a convenience.
+    Issue 40: every line in the FILE gets an ISO timestamp at its start - the log is the only
+    record of when things happened (the journal sees nothing: stdout is replaced by this tee).
+    The terminal stream stays raw."""
 
     def __init__(self, stream, f):
         self.stream = stream
         self.f = f
+        self._at_line = True   # the next write starts a line: it gets the timestamp first
 
     def write(self, s):
         self.stream.write(s)
         try:
+            if not s:
+                return
+            if self._at_line:
+                self.f.write(datetime.now().astimezone().isoformat(timespec="seconds") + " ")
+                self._at_line = False
             self.f.write(s)
+            # print() may split a line across writes ("text" then "\n"): the flag flips only
+            # after the newline, so a line gets exactly one timestamp however it is written.
+            if s.endswith("\n"):
+                self._at_line = True
             self.f.flush()
         except Exception:
             pass
