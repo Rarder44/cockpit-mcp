@@ -67,6 +67,10 @@ function connect() {
         // settings and token fill the top bar / settings bar (issue 24)
         send({ cmd: "settings" });
         send({ cmd: "token" });
+        // issue 36: subscribe to the pushed events and fetch whatever is already parked, so a
+        // command from the MCP server shows up - with its buttons - without a reload.
+        send({ cmd: "watch" });
+        send({ cmd: "pending" });
         load();
         loadLog();
     });
@@ -317,6 +321,13 @@ function onLine(text) {
         // swallow every approval.
         if (msg.event === "pending") { pending[msg.id] = msg; render(); }
         else if (msg.event === "resolved") { delete pending[msg.id]; render(); load(); }
+        // the answer to the connect-time {cmd:"pending"} (issue 36): same calls shape as recent,
+        // but it fills the approvals map, not the history table - so it must come first.
+        else if (msg.kind === "pending") {
+            pending = {};
+            (msg.calls || []).forEach(function (c) { pending[c.id] = c; });
+            render();
+        }
         else if (msg.calls) { calls = msg.calls; render(); }
         else if (msg.call && msg.call) { detailData[msg.call.id] = msg.call; render(); }
         // settings and token (issue 24): they fill the dropdowns and the top-bar token box

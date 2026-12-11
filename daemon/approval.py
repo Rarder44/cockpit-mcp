@@ -81,7 +81,7 @@ def decide(ctx, row_id, argv, cwd, tier, mode):
     QUEUE.park(row_id)
     from . import control
     control.broadcast({"event": "pending", "id": row_id, "argv": argv, "cwd": cwd, "tier": tier,
-                       "timeout_sec": ctx["cfg"]["approval_timeout_sec"]})
+                       "mode": "approval", "timeout_sec": ctx["cfg"]["approval_timeout_sec"]})
     print(f"[approval] call {row_id} parked, waiting up to "
           f"{ctx['cfg']['approval_timeout_sec']}s: {' '.join(argv)}")
 

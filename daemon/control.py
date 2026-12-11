@@ -75,7 +75,9 @@ def handle_line(line, ctx, conn=None):
                 if row:
                     row["parked_at"] = parked_at
                     out.append(_slim(row))
-            return json.dumps({"ok": True, "calls": out})
+            # "kind" tells the page this is the connect-time queue fetch, not a history answer
+            # (issue 36): same calls shape as "recent".
+            return json.dumps({"ok": True, "kind": "pending", "calls": out})
 
         if cmd in ("approve", "reject"):
             row_id = int(req.get("id", 0))

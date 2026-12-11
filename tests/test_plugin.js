@@ -93,6 +93,12 @@ fire("ready");
 check("settings were requested", sent.some(function (m) { return m.cmd === "settings"; }), sent);
 check("the token was requested", sent.some(function (m) { return m.cmd === "token"; }), sent);
 check("history was requested", sent.some(function (m) { return m.cmd === "recent"; }), sent);
+// issue 36: without "watch" the daemon drops every pushed event; without the pending fetch a
+// parked call is invisible until a manual reload.
+check("the event subscription was requested", sent.some(function (m) { return m.cmd === "watch"; }),
+      sent);
+check("the parked queue was requested", sent.some(function (m) { return m.cmd === "pending"; }),
+      sent);
 check("the banner stays hidden while connected", get("banner").hidden === true);
 clearSent();
 
@@ -134,6 +140,19 @@ get("set-docker").fire("change");
 check("toggling docker off hides the danger line", get("docker-warn").hidden === true);
 check("and sends set_settings with the switch off", sent.some(function (m) {
     return m.cmd === "set_settings" && m.expose_container_sockets === false; }), sent);
+
+console.log("=== the connect-time pending answer fills the approvals, buttons included (issue 36)");
+fire("message", JSON.stringify({ ok: true, kind: "pending",
+    calls: [{ id: 5, argv: ["uptime"], tier: "read_only", mode: "approval" }] }));
+check("the approval section is shown", get("approvals").hidden === false);
+check("the parked command is on screen", get("approval-list").innerHTML.indexOf("uptime") >= 0,
+      get("approval-list").innerHTML);
+check("with an approve button", /data-act="approve"/.test(get("approval-list").innerHTML));
+check("and it did NOT go into the history table", get("calls").innerHTML.indexOf("uptime") < 0,
+      get("calls").innerHTML);
+// clean the queue again so the later approve-all counts are unaffected
+fire("message", JSON.stringify({ event: "resolved", id: 5, decision: "approved" }));
+clearSent();
 
 console.log("=== pending approvals render with a reason box");
 fire("message", JSON.stringify({ event: "pending", id: 7, argv: ["systemctl", "restart", "nginx"],
