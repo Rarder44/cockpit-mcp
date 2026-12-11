@@ -235,5 +235,35 @@ else:
             r = executor.run(["/bin/sh", "-c", "ls -A /run/cockpit-mcp | wc -l"], tier="user", cfg=CFG)
             check("user sees an empty /run/cockpit-mcp", r.output.strip() == "0", r.output)
 
+print("=== runtime sockets are unreachable from inside (issues 27/44/46)")
+if not (IS_ROOT and HAVE_BWRAP):
+    skip("runtime sockets", "needs root and bwrap")
+else:
+    # argv level: the containerd mask rides along in BOTH checkbox states (issue 46)
+    argv_on = sandbox.build(["echo"], "read_only", dict(CFG, expose_container_sockets=True))
+    argv_off = sandbox.build(["echo"], "read_only", dict(CFG))
+    if os.path.exists(sandbox.CONTAINERD_SOCK):
+        check("containerd masked with the checkbox off", sandbox.CONTAINERD_SOCK in argv_off, argv_off)
+        check("containerd masked with the checkbox on too", sandbox.CONTAINERD_SOCK in argv_on, argv_on)
+        r = executor.run(["test", "-S", sandbox.CONTAINERD_SOCK], tier="read_only", cfg=CFG)
+        check("read_only: containerd socket is not a socket inside", r.exit_code != 0, r.output)
+    else:
+        skip("containerd masking", "no containerd socket on this host")
+    # the user tier relies on setpriv --clear-groups for docker.sock: its uid may be a member of
+    # the docker group on the host (measured: neo is). Without the flag it would own the socket.
+    if os.path.exists(sandbox.DOCKER_SOCK) and shutil.which("setpriv"):
+        smoke = executor.run(["/bin/sh", "-c", "echo ok"], tier="user", cfg=CFG)
+        if smoke.exit_code != 0 or smoke.output.strip() != "ok":
+            skip("user-tier docker.sock", f"the user tier cannot start on this host: {smoke.output.strip()[:60]}")
+        else:
+            code = ("import socket\n"
+                    "s = socket.socket(socket.AF_UNIX); s.settimeout(2)\n"
+                    "try:\n    s.connect('/run/docker.sock')\n"
+                    "    print('CONNECTED')\n"
+                    "except OSError as e:\n    print(type(e).__name__)\n")
+            r = executor.run(["python3", "-c", code], tier="user", cfg=CFG)
+            check("user tier cannot connect to docker.sock (--clear-groups holds)",
+                  r.output.strip() != "CONNECTED", r.output)
+
 print(f"\nSUMMARY: {passed} passed, {failed} failed, {skipped} skipped")
 sys.exit(1 if failed else 0)

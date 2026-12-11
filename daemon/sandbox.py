@@ -48,6 +48,11 @@ DROP_CAPS = ("cap_kill",)
 DOCKER_SOCK = "/run/docker.sock"
 PODMAN_DIR = "/run/podman"
 PODMAN_USER_GLOB = "/run/user/*/podman"
+# issue 46: dockerd runs on containerd, and its socket (srw-rw---- root:root) is connectable from
+# the sandbox anyway because the sandbox runs as real root. Full containerd control is WORSE than
+# the Docker API (spawn containers, mount their filesystems), and its API cannot be filtered the
+# way Docker's HTTP API is - so it is masked in both checkbox states, no proxy.
+CONTAINERD_SOCK = "/run/containerd/containerd.sock"
 
 
 def _container_socket_masks():
@@ -133,6 +138,10 @@ def build(argv, tier, cfg, uid=None):
             base += ["--bind", p, p]
     if cfg.get("unshare_net"):
         base.append("--unshare-net")
+
+    # issue 46: containerd is masked in BOTH checkbox states (see the constant's comment).
+    if os.path.exists(CONTAINERD_SOCK):
+        base += ["--dev-bind", "/dev/null", CONTAINERD_SOCK]
 
     # issue 27: unless the operator enabled container sockets on the page, hide the Docker/Podman
     # runtime sockets so read_only/user cannot reach them and escape through a container.
