@@ -175,7 +175,7 @@ main { margin: .8rem 13.5rem 0 1rem;   /* the right margin IS the border area wh
 .row:hover { background: #eef4ff; }
 
 .col-exp, .col-act { display: flex; justify-content: center; }
-.col-cmd { padding: .3rem .6rem .3rem 0; min-width: 0; }
+.col-cmd { padding: .3rem .6rem .3rem 0; min-width: 0; overflow: hidden; }  /* issue 37: a long nowrap chip must not push past the card */
 .col-status { display: flex; gap: .35rem; padding-right: .4rem; flex-wrap: wrap; }
 
 .cmd {
@@ -234,6 +234,9 @@ main { margin: .8rem 13.5rem 0 1rem;   /* the right margin IS the border area wh
 
 .approvals { border-color: #e8d48e; }
 .approvals .card-head { background: var(--warn-bg); border-bottom-color: #e8d48e; }
+/* issue 37: the approvals rows hold TWO buttons (✓ ✕) in the action cell; the commands-table
+   2.6rem column is sized for one, so these rows widen it or the ✕ leaves the card. */
+.approvals .row { grid-template-columns: 2.2rem minmax(0, 1fr) 9rem 4.4rem; }
 .appr-actions { display: flex; gap: .35rem; }
 .appr-ok, .appr-no {
     border-radius: 8px; border: 1px solid var(--line); cursor: pointer;

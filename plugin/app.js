@@ -406,7 +406,7 @@ function renderCalls() {
              +    '<span class="meta">#' + esc(c.id) + " · " + esc(c.connection || "") + " · " + esc(c.tier) + "</span></span>"
              +  '<span class="col-status">' + statusChips(c) + "</span>"
              +  '<span class="col-act"><button class="del" data-act="delete" data-id="' + esc(c.id)
-             +    '" title="Delete from the history">\ud83d\udd91</button></span>'
+             +    '" title="Delete from the history">\u2715</button></span>'
              +  "</div>";
         if (expanded[c.id]) html += expCard(c);
     });
