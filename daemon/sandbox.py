@@ -139,10 +139,6 @@ def build(argv, tier, cfg, uid=None):
     if cfg.get("unshare_net"):
         base.append("--unshare-net")
 
-    # issue 46: containerd is masked in BOTH checkbox states (see the constant's comment).
-    if os.path.exists(CONTAINERD_SOCK):
-        base += ["--dev-bind", "/dev/null", CONTAINERD_SOCK]
-
     # issue 27: unless the operator enabled container sockets on the page, hide the Docker/Podman
     # runtime sockets so read_only/user cannot reach them and escape through a container.
     # issue 44: when enabled, the sandbox's docker.sock is the READ-ONLY PROXY, never the real
@@ -157,6 +153,12 @@ def build(argv, tier, cfg, uid=None):
             base += ["--dev-bind", "/dev/null", DOCKER_SOCK]
 
     if tier == "read_only":
+        # issue 46: containerd is masked in BOTH checkbox states (see the constant's comment).
+        # read_only only: the mask's bind setup fails under the user tier's unprivileged account
+        # (measured: "Can't mkdir parents ... Permission denied"), and there the uid has no
+        # rights on the root:root socket anyway.
+        if os.path.exists(CONTAINERD_SOCK):
+            base += ["--dev-bind", "/dev/null", CONTAINERD_SOCK]
         # host pids must not be signalable: see the --unshare-pid note in the module docstring
         base.append("--unshare-pid")
         base += _punches()
