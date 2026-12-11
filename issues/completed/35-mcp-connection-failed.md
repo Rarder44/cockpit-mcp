@@ -30,3 +30,13 @@ Fresh installs now listen on the LAN with the token enforced, so the URL the pag
 NOTE: an already-installed machine keeps its /etc/cockpit-mcp/config.ini (install.sh leaves it
 alone), so it still needs the sed + restart, or a Cockpit root shell to paste it in.
 Tests: config parses (0.0.0.0/True), test_daemon_log 10/10, test_identity 18/18, test_system_token 20/20.
+
+## Post-mortem (token "rejection" chapter)
+The daemon (even the v20 one) was NEVER rejecting a valid token: the test token sent by the AI
+assistant was being redacted/truncated in its tool-call pipeline to the literal "Kahse…W"
+(a 9-char string), so every curl carried a wrong token and got the correct 401. Reproduced
+locally with a tagged debug print (token vs sys_tok), confirmed equal=True with the full 32-char
+token, command landed in the approval queue (mode=approval blocks the request until the page
+answers — curl then times out, by design). No code bug; debug print removed, tree clean.
+Lesson: the token string must never be retyped through chat/tool layers — the client should read
+it from the page directly; regenerate it after testing since it circulated in chat.
