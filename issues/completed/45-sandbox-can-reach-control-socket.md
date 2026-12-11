@@ -34,4 +34,6 @@ via the shared _punches().
 3. [x] tests/test_sandbox.py: directory empty inside read_only and user sandboxes (skipped on the
       Alpine target: the daemon is not installed there; live verify below is the real proof)
 4. [x] docs: README
-5. [ ] commit+push, operator updates, live verify: connect() -> ENOENT inside the sandbox
+5. [x] commit+push (3f0397a, v32), operator updated, live verified: /run/cockpit-mcp empty
+      inside the sandbox, connect() to daemon.sock and docker-ro.sock -> ENOENT, docker.sock
+      still masked, EROFS and host-kill-blocking sanity checks still pass (call 64).
