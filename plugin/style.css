@@ -116,6 +116,11 @@ body {
 .upd-new { background: var(--accent); border-color: var(--accent); color: #fff; }
 .upd-new:hover { border-color: var(--accent); color: #fff; filter: brightness(1.08); }
 
+/* After a successful install (issue 50): the button is the reload invitation - bigger letters
+   with the exclamation mark, same blue as the install states. */
+.upd-reload { font-size: 1.3em; }
+.upd-reload-bang { font-weight: 800; margin-right: .35em; }
+
 /* The classic loading spinner inside the button while the update installs (issue 32, circle
    instead of the gear of issue 34): a ring with one open quarter, spinning around itself. */
 .spinner {

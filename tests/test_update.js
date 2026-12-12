@@ -66,6 +66,8 @@ const sandbox = {
     clearTimeout: clearTimeout,
     cockpit: { channel: function () { return { valid: true, addEventListener: function () {}, send: function () {}, close: function () {} }; }, spawn: responder },
 };
+let reloadCalls = 0;   // issue 50: clicking the post-install button reloads the page
+sandbox.location = { reload: function () { reloadCalls++; } };
 sandbox.window = sandbox;
 vm.createContext(sandbox);
 
@@ -116,8 +118,22 @@ async function main() {
           spawnOpts[1] && spawnOpts[1].superuser === "try", spawnOpts[1]);
     check("the installer output is shown", /installer output/.test(get("install-log").textContent),
           get("install-log").textContent);
-    check("after installing the button is green again",
-          /upd-ok/.test(get("btn-check-ver").className), get("btn-check-ver").className);
+    // issue 50: after a successful install the page still runs the OLD code, so the button
+    // becomes the big blue Reload (with the exclamation mark) instead of going back to green
+    check("after installing the button is the big blue Reload",
+          /Reload/.test(get("btn-check-ver").innerHTML)
+              && /upd-reload/.test(get("btn-check-ver").className)
+              && /upd-new/.test(get("btn-check-ver").className),
+          get("btn-check-ver").innerHTML + " / " + get("btn-check-ver").className);
+    check("the Reload button carries the exclamation mark",
+          /upd-reload-bang/.test(get("btn-check-ver").innerHTML), get("btn-check-ver").innerHTML);
+    check("the title says to reload to load the new version",
+          /reload the page/i.test(get("btn-check-ver").title), get("btn-check-ver").title);
+    console.log("=== clicking Reload reloads the page (issue 50)");
+    reloadCalls = 0;
+    get("btn-check-ver").fire("click");
+    check("the click reloaded the page, not the update check", reloadCalls === 1, reloadCalls);
+    sandbox.installDone = false;   // the other sections below start from a clean state
 
     console.log("=== up to date means the green button");
     spawns.length = 0;

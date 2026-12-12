@@ -29,6 +29,8 @@ var chan = null;
 var update = null;       // {available, installed, latest, url} — c'e' una release nuova
 var checkStatus = null;  // {text} or {error} — il pulsante "Updates" porta lo stato (issue 25)
 var installing = false;  // true mentre l'installer gira: il pulsante dice "installing" con l'ingranaggio (issue 32)
+var installDone = false; // issue 50: l'install e' finito bene: la pagina gira ancora il codice
+                         // VECCHIO, il pulsante diventa un gran Reload blu con il punto esclamativo
 var UPDATE_CACHE = "/tmp/cockpit-mcp-update-latest.sh";
 var UPDATE_CHECK_TIMEOUT = 15000;  // ms: oltre questo il check e' "appeso", non attende per sempre
 var calls = [];          // newest first
@@ -190,7 +192,14 @@ function renderUpdate() {
     // il blu e' l'invito a cliccare di nuovo per installare). Gli errori vanno nel title.
     var btn = $("btn-check-ver");
     var title = "Check for updates now";
-    if (installing) {
+    if (installDone) {
+        // Issue 50: dopo un install riuscito i file del plugin nuovi sono a disco ma la pagina
+        // carica li' il vecchio codice: il pulsante diventa l'invito a ricaricare, grande e blu
+        // con il punto esclamativo. Un click ricarica la pagina e il plugin aggiornato si carica.
+        btn.innerHTML = '<span class="upd-reload-bang">!</span> Reload';
+        btn.className = "btn btn-ver upd-new upd-reload";
+        title = "The update is installed — reload the page to load the new version";
+    } else if (installing) {
         // Issue 32: resta blu (e' ancora il pulsante dell'aggiornamento) ma dice "installing"
         // con un ingranaggio che gira. Gli altri stati non hanno la parola durante l'install.
         btn.innerHTML = 'installing <span class="spinner"></span>';
@@ -293,6 +302,7 @@ function installUpdate() {
             update = null;
             checkStatus = null;
             installing = false;
+            installDone = true;   // issue 50: da qui il pulsante e' il gran Reload
             renderUpdate();
             showInstallLog(out, true);
             // L'installer ha riavviato il daemon: riconnetti come fa doInstall.
@@ -523,6 +533,7 @@ function attachEvents() {
     // Il pulsante e' sia "check" sia "install" (issue 30): blu = c'e' una release, un secondo
     // clic avvia l'installazione. Il banner giallo con Install/Later non c'e' piu'.
     $("btn-check-ver").addEventListener("click", function () {
+        if (installDone) { window.location.reload(); return; }   // issue 50
         if (update) installUpdate();
         else checkUpdate();
     });
