@@ -35,8 +35,10 @@ Two new MCP tools: `download_file` and `upload_file`.
 7. [x] commit+push (8080db3, v41), operator updated, live verified through the real endpoint:
       tools/list shows the three tools; download_file /etc/hostname returned the file (size 7,
       decoded "server"); upload_file wrote 3 bytes, cat confirmed, cleaned up. Note: the token
-      resolved to tier admin that day, so the read_only gate was not exercised live - it is
-      covered by unit tests (UPLOAD_TIERS).
+      resolved to tier admin that day. The operator then switched to read_only and the gate was
+      exercised live: upload_file came back isError with "upload_file is an admin/user feature;
+      tier 'read_only' has no persistent folder to upload into", and download_file still worked
+      (tier read_only, /etc/hostname decoded "server"). Fully verified.
 
 ## Design decision made during implementation: read_only upload gate
 Testing found the read_only tier's /tmp is a FRESH EPHEMERAL tmpfs per command (the semantics of

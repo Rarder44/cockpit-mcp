@@ -31,7 +31,8 @@ raw" is wrong: it hands over whatever squats in there.
       test_sandbox argv checks (nv-proxy masked, podman.sock fail-closed mask, proxy bind when
       the proxy runs) - green locally and on the target
 6. [x] docs: README, 02-STRUCTURE
-7. [ ] commit+push, operator updates, live verify: nv-proxy.sock masked with the checkbox on
+7. [x] commit+push (059129b, v38), operator updated, live verified on v41: /run/podman empty
+      inside the read_only sandbox, nv-proxy.sock masked/absent (call 252).
 
 ## Test note
 A docker READ path (GET /v1.51/containers/json) is intentionally NOT refused on the podman

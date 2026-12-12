@@ -27,4 +27,5 @@ issue 48 follow-up 1).
 3. [x] tests: argv check (tmpfs in both states) + live check (directory empty inside read_only);
       30 passed / 0 failed on the target
 4. [x] docs: README, 02-STRUCTURE, supersession note in issue 46 (moved to completed)
-5. [ ] commit+push, operator updates, live verify: shim sockets unreachable
+5. [x] commit+push (e15b2be, v39), operator updated, live verified on v41: /run/containerd
+      empty inside the sandbox, 0 shim sockets visible (call 252).
