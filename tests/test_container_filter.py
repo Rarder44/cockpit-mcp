@@ -206,6 +206,11 @@ check("start of the remembered exec relays", b"200" in r and
 received.clear()
 r = talk(wp.path, REQ("POST", "/v1.41/exec/somebody-elses-exec/start"))
 check("start of an unknown exec: 404, fake saw nothing", b"404" in r and received == [], received)
+
+r = talk(wp.path, REQ("GET", "/v1.41/exec/exec777/json"))
+check("the CLI's exec inspect passes for a remembered id", b"200" in r, r[:120])
+r = talk(wp.path, REQ("GET", "/v1.41/exec/somebody-elses-exec/json"))
+check("exec inspect of an unknown id: 404", b"404" in r, r[:120])
 wp.close()
 
 # ===== the create flag =====

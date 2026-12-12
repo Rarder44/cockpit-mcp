@@ -258,6 +258,14 @@ class ContainerFilter:
             ("deny", code, message)
         """
         if method in ALLOWED_METHODS:
+            # the CLI inspects the exec instance it just created (GET /exec/<id>/json): gate it on
+            # the same exec_ids memory as start - an id this connection never saw 404s (live noise:
+            # every exec logged a 403 for this inspect until now)
+            m = _EXEC_START.match(bare)
+            if m:
+                if m.group(1) in self.exec_ids:
+                    return ("pass", None)
+                return ("deny", 404, "no such exec instance")
             if not self.allowed.match(bare):
                 return ("deny", 403, "method/path not allowed")
             if _CIDS_LIST.match(bare):
