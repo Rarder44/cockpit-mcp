@@ -204,6 +204,38 @@ check("create-off refuses with 403", b"403" in r, r[:120])
 check("create-off: the fake received nothing", received == [], received)
 proxy_off.close()
 
+# ===== image inspect follows the create/pull checkbox (issue 56): compose asks this FIRST =====
+print("=== image inspect (GET /images/<name>/json) follows the create/pull checkbox")
+fake_i = os.path.join(tmp, "docker-i.sock")
+fake_dockerd(fake_i)
+
+filt_i_on = docker_ro_proxy.ContainerFilter("docker", fake_i, [], [], True,
+                                            docker_ro_proxy.ALLOWED_PATH)
+proxyp_i_on = os.path.join(tmp, "docker-ro-i-on.sock")
+proxy_i_on = docker_ro_proxy.Proxy(proxyp_i_on, target=fake_i, filt=filt_i_on)
+received.clear()
+r = talk(proxyp_i_on, REQ("GET", "/v1.51/images/alpine/json?manifests=1"))
+check("create-on: image inspect passes", b"200" in r and b"hello-from-fake-dockerd" in r, r[:120])
+check("create-on: the fake saw the inspect", received == [("GET", "/v1.51/images/alpine/json?manifests=1")], received)
+received.clear()
+r = talk(proxyp_i_on, REQ("GET", "/v1.51/images/json"))
+check("create-on: the image LIST still passes", b"200" in r, r[:120])
+proxy_i_on.close()
+
+filt_i_off = docker_ro_proxy.ContainerFilter("docker", fake_i, [], [], False,
+                                             docker_ro_proxy.ALLOWED_PATH)
+proxyp_i_off = os.path.join(tmp, "docker-ro-i-off.sock")
+proxy_i_off = docker_ro_proxy.Proxy(proxyp_i_off, target=fake_i, filt=filt_i_off)
+received.clear()
+r = talk(proxyp_i_off, REQ("GET", "/v1.51/images/alpine/json"))
+check("create-off: image inspect is refused 403", b"403" in r, r[:120])
+check("create-off: the fake received nothing for the inspect", received == [], received)
+received.clear()
+r = talk(proxyp_i_off, REQ("GET", "/v1.51/images/json"))
+check("create-off: the image LIST stays unconditional (passes)",
+      b"200" in r and received == [("GET", "/v1.51/images/json")], (r[:80], received))
+proxy_i_off.close()
+
 # ===== the podman relay (issue 48): same Proxy class, podman allowlist =====
 print("=== podman proxy: same rules, podman paths")
 pf = os.path.join(tmp, "podman-fake.sock")

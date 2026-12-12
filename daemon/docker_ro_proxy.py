@@ -68,6 +68,9 @@ _CIDS = re.compile(r"^/(?:v\d+(?:\.\d+)*/)?(?:libpod/)?containers/([^/]+?)(?:/|$
 _CIDS_LIST = re.compile(r"^/(?:v\d+(?:\.\d+)*/)?(?:libpod/)?containers/json$")
 _EXEC_CREATE = re.compile(r"^/(?:v\d+(?:\.\d+)*/)?(?:libpod/)?containers/([^/]+?)/exec$")
 _EXEC_START = re.compile(r"^/(?:v\d+(?:\.\d+)*/)?exec/([^/]+?)(?:/|$)")
+# image inspect (GET /images/<name>/json): compose/pull ask this first to check an image exists.
+# Distinct from the plain image list (images/json), which has no middle segment and stays allowed.
+_IMG_INSPECT = re.compile(r"^/(?:v\d+(?:\.\d+)*/)?images/([^/]+?)/json$")
 
 MAP_TTL = 5             # seconds the container map (id -> names + compose projects) is cached
 MAX_BUFFERED_BYTES = 4 * 1024 * 1024   # the buffered answers (containers/json, create, exec)
@@ -286,6 +289,15 @@ class ContainerFilter:
                 if m.group(1) in self.exec_ids:
                     return ("pass", None)
                 return ("deny", 404, "no such exec instance")
+            # image inspect (GET /images/<name>/json): compose and pull ask this FIRST to check
+            # whether an image exists - without it compose died at its very first step even with
+            # create on (issue 56). Operator's rule: it follows the create/pull checkbox. The plain
+            # image LIST (images/json) stays unconditional, as it always was.
+            m = _IMG_INSPECT.match(bare)
+            if m:
+                if self.can_create:
+                    return ("pass", None)
+                return ("deny", 403, "image inspect is not allowed for this connection")
             if not self.allowed.match(bare):
                 return ("deny", 403, "method/path not allowed")
             if _CIDS_LIST.match(bare):
