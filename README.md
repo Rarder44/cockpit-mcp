@@ -53,8 +53,9 @@ external LLM  --MCP-->  daemon (systemd service)  <--unix socket--  Cockpit page
   does not want per-client names). The SYSTEM policy (the page's) has one more rule (issue 54):
   a container with NO saved decision is read-write — that is the standard, right after creation
   and forever; an explicit read or hidden decision wins from the moment it is set. Enforcement
-  lives in the daemon alone; the page only displays and records decisions (a refresh button
-  re-fetches the list, but nothing about rights waits for it).
+  lives in the daemon alone; the page only displays and records decisions (the list auto-refreshes
+  every 3s while the section is open, with a button for on-demand re-fetching; nothing about
+  rights waits for the page either way).
 - **Two execution modes.** `auto` runs commands immediately. `approval` parks each one until a human
   decides on the page, with an optional typed reason that goes back to the model verbatim.
 - **A complete history.** Every command, its arguments, tier, mode, decision, exit code and output,

@@ -41,6 +41,9 @@ var calls = [];          // newest first
 // var conns = [];        // the registered MCP clients (issue 52), never their tokens
 var pol = { create: false, decisions: {} };   // the system container policy (issue 52 UI)
 var contList = { docker: [], podman: [] };    // what the daemons run, for the policy dropdowns
+var polTimer = null;        // the 3s list poll, armed only while the Docker section is open
+var polSig = "";            // the last rendered list signature: re-render only when it changed
+var POL_MS = 3000;          // the operator asked for 3s; safe because re-rendering is gated
 var pending = {};        // id -> call, the ones waiting for a human
 var reasonFor = {};      // id -> the text typed in the reason box
 var detailData = {};     // id -> the full call (output included), fetched on first expand
@@ -372,6 +375,9 @@ function onLine(text) {
             if (docker) {
                 send({ cmd: "container_policy" });
                 send({ cmd: "container_list" });
+                startPol();
+            } else {
+                stopPol();
             }
             // l'indirizzo MCP (issue 25, fix issue 33): accanto al token, copiabile nell'LLM client.
             // Il daemon non conosce l'host con cui il browser ha raggiunto Cockpit: qualunque
@@ -389,8 +395,15 @@ function onLine(text) {
             renderPol();
         }
         else if (msg.kind === "container_list") {
-            contList = msg.containers || { docker: [], podman: [] };
-            renderPol();
+            var next = msg.containers || { docker: [], podman: [] };
+            // re-render ONLY on change: the 3s poll must not restart the marquees or yank a
+            // dropdown mid-choice when nothing actually moved
+            var sig = JSON.stringify(next);
+            if (sig !== polSig) {
+                polSig = sig;
+                contList = next;
+                renderPol();
+            }
         }
         //NOTE: the MCP clients branches are gone with the card (operator: no client names).
         // else if (msg.connections) { conns = msg.connections; renderConns(); }
@@ -558,6 +571,22 @@ function renderConns() {
 */
 
 // ===== the system container policy (issue 52 UI) =====
+// The list poll (operator, 2026-12-12): every 3s while the Docker section is open, ask for the
+// live list so containers the model creates show up without a manual refresh. Two guards keep
+// it harmless: it stops the moment the switch goes off, and the list handler re-renders ONLY
+// when the content changed - rebuilding every tick would restart the name marquees and could
+// yank a dropdown mid-choice. Rights never depend on this page: absence = read-write is
+// enforced at the proxy with or without it.
+function polTick() { send({ cmd: "container_list" }); }
+function startPol() {
+    stopPol();
+    if (typeof setInterval === "function") polTimer = setInterval(polTick, POL_MS);
+}
+function stopPol() {
+    if (polTimer !== null && typeof clearInterval === "function") clearInterval(polTimer);
+    polTimer = null;
+}
+
 // The live containers, grouped by compose project, one dropdown each (hidden / read /
 // read-write), plus an "apply to all" shortcut. A decision is saved the moment it changes;
 // containers with NO saved decision show read-write selected, because that is what they
@@ -745,6 +774,9 @@ function attachEvents() {
         if ($("set-docker").checked) {
             send({ cmd: "container_policy" });
             send({ cmd: "container_list" });
+            startPol();
+        } else {
+            stopPol();
         }
         sendSettings();
     });

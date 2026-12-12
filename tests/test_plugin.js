@@ -4,8 +4,9 @@
  *   node tests/test_plugin.js
  *
  * There is no Cockpit here, so `cockpit` and `document` are stubbed. That is enough to check the
- * part that can actually go wrong: the socket it dials, the messages it sends, and whether it
- * polls (it must not).
+ * part that can actually go wrong: the socket it dials, the messages it sends, and the shape of
+ * its traffic - including the list poll (3s, only while the Docker section is open, re-render
+ * only on change), which the fake timers below make observable without waiting.
  */
 "use strict";
 const fs = require("fs");
@@ -39,6 +40,7 @@ function get(id) { return nodes[id] || (nodes[id] = el(id)); }
 const sent = [];          // everything the page sent to the daemon
 const spawned = [];       // every argv the page would spawn
 const listeners = {};     // the channel's listeners
+const intervals = [];     // every setInterval the page armed (fake timers, issue: the 3s poll)
 
 const sandbox = {
     console: console,
@@ -62,6 +64,9 @@ const sandbox = {
             return p;
         },
     },
+    // fake timers: the list poll must be observable by hand, not by waiting real seconds
+    setInterval: function (f, ms) { intervals.push({ f: f, ms: ms }); return intervals.length; },
+    clearInterval: function (id) { if (id && id <= intervals.length) intervals[id - 1] = null; },
 };
 sandbox.window = sandbox;
 
@@ -278,9 +283,10 @@ fire("message", JSON.stringify({ event: "resolved", id: 9, decision: "rejected",
 check("the approval section hides again", get("approvals").hidden === true);
 check("the page re-read the history", sent.some(function (m) { return m.cmd === "recent"; }), sent);
 
-console.log("=== it does not poll");
+console.log("=== no traffic on its own (the list poll waits 3s and needs the section open)");
 // After connecting and the events above, the only traffic must be the requests the user or an
-// event caused. Wait a moment and assert nothing appeared on its own.
+// event caused. This 400ms window is shorter than the 3s poll, so even with the Docker section
+// open nothing may appear on its own; the poll itself is tested in its own section below.
 clearSent();
 setTimeout(function () {
     check("no background traffic", sent.length === 0, sent);
@@ -373,6 +379,40 @@ console.log("=== a dead daemon is reported, and offers to fix it");
     polSave = sent.filter(function (m) { return m.cmd === "set_container_policy"; }).pop();
     check("a dropdown change saves that one decision",
           polSave && polSave.policy.decisions.idweb === "read", polSave);
+
+    console.log("=== the 3s list poll: armed while the section is open, gated on change");
+    // the switch was toggled off earlier in this test (issue 27's section), so arm it again
+    get("set-docker").checked = true;
+    (get("set-docker").listeners.change || []).forEach(function (f) { f({}); });
+    var iv = intervals[intervals.length - 1];
+    check("toggling the section on arms a 3s interval", iv && iv.ms === 3000, intervals);
+    clearSent();
+    iv.f();                                // fire one tick by hand - no waiting
+    check("a tick asks for the live list",
+          sent.some(function (m) { return m.cmd === "container_list"; }), sent);
+    var renders = 0;
+    var origRender = sandbox.renderPol;
+    sandbox.renderPol = function () { renders++; origRender(); };
+    fire("message", JSON.stringify({ ok: true, kind: "container_list", containers: {
+        docker: [ { id: "idweb", names: ["web"], project: "stack" },
+                  { id: "iddb", names: ["db"], project: "" },
+                  { id: "idlong", names: ["a-very-long-compose-service-name-01"], project: "" } ],
+        podman: [] } }));
+    check("an unchanged list does not re-render (the marquees would restart)",
+          renders === 0, renders);
+    fire("message", JSON.stringify({ ok: true, kind: "container_list", containers: {
+        docker: [ { id: "idweb", names: ["web"], project: "stack" },
+                  { id: "iddb", names: ["db"], project: "" },
+                  { id: "idnew", names: ["brand-new"], project: "" } ],
+        podman: [] } }));
+    check("a changed list re-renders and shows the new container",
+          renders === 1 && /brand-new/.test(get("pol-list").innerHTML), renders);
+    sandbox.renderPol = origRender;
+    get("set-docker").checked = false;
+    (get("set-docker").listeners.change || []).forEach(function (f) { f({}); });
+    check("the poll stops when the switch goes off",
+          sandbox.polTimer === null && intervals[intervals.length - 1] === null,
+          (sandbox.polTimer, intervals[intervals.length - 1]));
 
     console.log("=== the refresh button (issue 54): re-fetch, purely display");
     clearSent();
