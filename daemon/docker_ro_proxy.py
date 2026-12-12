@@ -39,10 +39,13 @@ PODMAN_SOCK = "/run/podman/podman.sock"   # podman system service; may not exist
 SUFFIX = "docker-ro.sock"          # next to the daemon's control socket (socket_path dirname)
 PODMAN_SUFFIX = "podman-ro.sock"
 
-# GET/HEAD only, and the path must match. /v1.x is prefixed by every real client. archive is a
+# GET/HEAD only, and the path must match. /v1.x is prefixed by every real client - EXCEPT the
+# negotiation calls: the docker CLI pings /_ping (and asks /version) WITHOUT a version prefix
+# first, and refusing those broke every CLI command (live finding, 2026-12-12). archive is a
 # read of the container filesystem: host root can read the overlay dirs anyway, so no gain.
 ALLOWED_PATH = re.compile(
-    r"^/v1(?:\.\d+)?/(?:_ping|ping|version|info|events|images/json|networks|volumes|system/df"
+    r"^(?:/v1(?:\.\d+)?)?/(?:_ping|ping|version)(?:\?.*)?$"
+    r"|^/v1(?:\.\d+)?/(?:info|events|images/json|networks|volumes|system/df"
     r"|containers/json|containers/[^/]+/(?:json|logs|stats|top|archive))(?:\?.*)?$")
 # podman's service API (issue 48): version prefix optional, libpod/ optional. Same rule: reads
 # only; start/stop/exec/build/pull are POST and never make it through.

@@ -136,6 +136,18 @@ print("=== malformed input")
 r = talk(proxyp, b"garbage-no-http\r\n\r\n")
 check("a malformed request line gets 400", b"400" in r, r[:120])
 
+print("=== the CLI negotiation calls pass without a version prefix")
+received.clear()
+r = talk(proxyp, REQ("GET", "/_ping"))
+check("GET /_ping (unversioned) relays", b"200" in r, r[:120])
+r = talk(proxyp, REQ("HEAD", "/_ping"))
+check("HEAD /_ping relays", b"200" in r, r[:120])
+r = talk(proxyp, REQ("GET", "/version"))
+check("GET /version (unversioned) relays", b"200" in r, r[:120])
+received.clear()
+r = talk(proxyp, REQ("GET", "/containers/json"))
+check("a data path still requires the version prefix", b"403" in r, r[:120])
+
 proxy.close()
 
 # ===== the podman relay (issue 48): same Proxy class, podman allowlist =====
