@@ -245,6 +245,33 @@ check("scoped reads fail closed too", b"404" in r or b"502" in r, r[:120])
 fp.close()
 LIST_MODE = "json"
 
+# ===== new containers get full access by default (issue 52 follow-up) =====
+print("=== new containers: full access by default until the operator lists them")
+np_, nf = filtered_proxy(tmp, "newc", read="web-app", write="web-app")
+r = talk(np_.path, REQ("GET", "/v1.41/containers/ghost-container/logs"))
+check("a container the daemon never showed is forwarded, not 404'd",
+      b"200" in r and b"No such container" not in r, r[:120])
+r = talk(np_.path, REQ("POST", "/v1.41/containers/ghost-container/stop"))
+check("same for writes: forwarded (the real daemon 404s it if it does not exist)",
+      b"200" in r, r[:120])
+
+# a container that appears after the baseline: visible in the list and fully operable
+FRESH_ID = "cccc3333" + "0" * 56
+CONTAINERS.append({"Id": FRESH_ID, "Names": ["/fresh-job"], "Labels": {}})
+nf._map_at = 0            # expire the 5s cache so the new container shows up
+r = talk(np_.path, REQ("GET", "/v1.51/containers/json?all=1"))
+items = json.loads(body_of(r))
+ids = [i["Id"] for i in items]
+check("the list shows the listed one AND the new one", WEB_ID in ids and FRESH_ID in ids, ids)
+r = talk(np_.path, REQ("GET", "/v1.41/containers/fresh-job/logs"))
+check("logs of the new container work", b"200" in r, r[:120])
+r = talk(np_.path, REQ("POST", "/v1.41/containers/fresh-job/stop"))
+check("and it is operable even though it is in no list", b"200" in r, r[:120])
+r = talk(np_.path, REQ("GET", f"/v1.41/containers/{DB_ID}/logs"))
+check("the pre-existing unlisted container is still 404", b"404" in r, r[:120])
+np_.close()
+CONTAINERS.pop()
+
 # ===== the per-connection factory =====
 print("=== sock_for: per-connection sockets, cache and invalidation")
 cfg = {"socket_path": os.path.join(tmp, "run", "cockpit-mcp", "control.sock")}

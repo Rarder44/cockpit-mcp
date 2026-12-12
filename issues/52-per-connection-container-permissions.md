@@ -127,3 +127,14 @@ New control commands: `add_connection` gains the lists, new `update_connection`.
 - Local suites after the change: test_container_filter 30/30, test_docker_ro_proxy 19/19,
   test_plugin 61/61, test_identity 18/18, test_control_socket 18/18, test_system_token 20/20,
   test_history 10/10. Live verification pending the next host update.
+
+## Follow-up (same session, operator request): new containers default to full access
+The lists protect the containers that ALREADY existed. A container that appears after the
+connection's filter starts - the model created it with compose/run, the page has not been
+refreshed - must be fully usable, read AND write, by default. Mechanism: a per-proxy BASELINE,
+the set of container ids at the first successful map fetch. A container in the map but not in
+the baseline is "new": read_ok/write_ok return True and containers/json keeps it. A container
+the map never showed at all is forwarded too - the real daemon stays the authority on what
+exists (a typo'd name just gets its own 404). Unreachable map = fail closed, as before.
+Limitation noted: the baseline is re-captured on daemon restart, so a container created before
+a restart counts as existing (not in any list -> protected). test_container_filter: 36 checks.

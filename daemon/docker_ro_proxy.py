@@ -93,6 +93,12 @@ class ContainerFilter:
         self.can_create = bool(can_create)
         self._map = None
         self._map_at = 0.0
+        # issue 52 follow-up: the containers that already existed the first time the filter looked.
+        # Anything that appears LATER (the model created it with compose/run, the page has not
+        # been refreshed) gets full read-write by default - the operator's rule: a container the
+        # model just created must be usable right away. The baseline is per proxy, so a daemon
+        # restart re-captures it (a container created before the restart counts as existing).
+        self._baseline = None
         # exec instances created through an allowed container: /exec/<id>/start is not scoped to
         # a container, so the ids we saw being created under an allowed one are remembered here.
         self.exec_ids = set()
@@ -124,6 +130,8 @@ class ContainerFilter:
             names = [n.lstrip("/") for n in it.get("Names") or []]
             projects = [v for k, v in (it.get("Labels") or {}).items() if k == self.label]
             m[it.get("Id", "")] = {"names": names, "projects": projects}
+        if self._baseline is None:
+            self._baseline = set(m.keys())   # see the note on _baseline in __init__
         self._map, self._map_at = m, now
         return m
 
@@ -134,25 +142,44 @@ class ContainerFilter:
                 return True
         return False
 
-    def _resolve(self, cid):
-        """(full_id, names, projects) of the container the path refers to, or None. cid may be a
-        full or short id, or a name: the CLI resolves names itself, but the API accepts them too."""
-        m = self.container_map()
-        if m is None:
-            return None
+    def _resolve(self, m, cid):
+        """(full_id, names, projects) of the container the path refers to, or None when the map
+        has never shown it. cid may be a full or short id, or a name: the CLI resolves names
+        itself, but the API accepts them too."""
         for full_id, info in m.items():
             if cid == full_id or (len(cid) >= 4 and full_id.startswith(cid)) or cid in info["names"]:
                 return (full_id, info["names"], info["projects"])
         return None
+
+    def _status(self, cid):
+        """How the filter sees one container id: ("listed"|"new"|"unknown", resolution).
+
+        "new" is the issue-52 follow-up: a container the map has never shown, or one that
+        appeared after the baseline (the model created it) gets full access by default - the real
+        daemon stays the authority on what exists. "unknown" means the map is unreachable and the
+        caller must fail closed.
+        """
+        m = self.container_map()
+        if m is None:
+            return "unknown", None
+        r = self._resolve(m, cid)
+        if r is None:
+            return "new", None
+        full_id = r[0]
+        if self._baseline is not None and full_id not in self._baseline:
+            return "new", r
+        return "listed", r
 
     def read_ok(self, cid):
         if cid in self.created_ids:
             return True
         if not self.read:
             return True   # no read filter: everything is visible (write-only connections)
-        r = self._resolve(cid)
-        if r is None:
-            return False
+        state, r = self._status(cid)
+        if state == "new":
+            return True   # appeared after the filter started: full access by default
+        if state == "unknown":
+            return False  # the map is unreachable: fail closed, as before
         full_id, names, projects = r
         # write implies read: the operator may list a container as writable only
         return (self._match(self.read, full_id, names, projects)
@@ -161,19 +188,24 @@ class ContainerFilter:
     def write_ok(self, cid):
         if cid in self.created_ids:
             return True
+        state, r = self._status(cid)
+        if state == "new":
+            return True   # appeared after the filter started: full access by default
+        if state == "unknown":
+            return False  # the map is unreachable: fail closed
         if not self.write:
-            return False
-        r = self._resolve(cid)
-        if r is None:
             return False
         full_id, names, projects = r
         return self._match(self.write, full_id, names, projects)
 
     def filter_list(self, body):
-        """The containers/json answer, keeping only the listed containers. None when the body
-        is not the expected JSON array: the caller answers 502 rather than leaking the full list."""
+        """The containers/json answer, keeping the listed containers PLUS the ones that appeared
+        after the baseline (created by the model: full access, so they must be visible). None
+        when the body is not the expected JSON array: the caller answers 502 rather than leaking
+        the raw list."""
         if not self.read:
             return body
+        self.container_map()   # establish/refresh the baseline before deciding what is "new"
         try:
             items = json.loads(body)
         except Exception:
@@ -182,9 +214,11 @@ class ContainerFilter:
             return None
         kept = []
         for it in items:
+            fid = it.get("Id", "")
             names = [n.lstrip("/") for n in it.get("Names") or []]
             projects = [v for k, v in (it.get("Labels") or {}).items() if k == self.label]
-            if self._match(self.read, it.get("Id", ""), names, projects):
+            is_new = self._baseline is not None and fid not in self._baseline
+            if is_new or self._match(self.read, fid, names, projects):
                 kept.append(it)
         return json.dumps(kept).encode()
 

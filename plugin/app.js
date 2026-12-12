@@ -518,7 +518,8 @@ function renderConns() {
             +     '">Save</button>'
             + '</div>'
             + '<div class="hint">comma-separated: container name, id or compose project. '
-            +   'empty read = sees every container; write implies read</div>'
+            +   'empty read = sees every container; write implies read; containers created '
+            +   'afterwards are fully accessible</div>'
             + "</div>";
     });
     if (!conns.length) html = '<p class="empty">No MCP clients registered yet.</p>';

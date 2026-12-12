@@ -45,7 +45,10 @@ external LLM  --MCP-->  daemon (systemd service)  <--unix socket--  Cockpit page
   `docker cp` and exec on those containers only), and a **create** flag (run/pull-style
   operations that are not scoped to one container). Filtered clients get their own proxy socket;
   a token with empty lists keeps seeing everything, as before. `events` passes through unfiltered
-  on purpose. Managed on the page, in the MCP clients card.
+  on purpose. Containers that appear AFTER the connection starts — e.g. created by the model with
+  the create flag, before the page knows about them — get full read-write by default; only the
+  containers that already existed are held to the lists. Managed on the page, in the MCP clients
+  card.
 - **Two execution modes.** `auto` runs commands immediately. `approval` parks each one until a human
   decides on the page, with an optional typed reason that goes back to the model verbatim.
 - **A complete history.** Every command, its arguments, tier, mode, decision, exit code and output,
