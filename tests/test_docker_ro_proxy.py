@@ -137,5 +137,37 @@ r = talk(proxyp, b"garbage-no-http\r\n\r\n")
 check("a malformed request line gets 400", b"400" in r, r[:120])
 
 proxy.close()
+
+# ===== the podman relay (issue 48): same Proxy class, podman allowlist =====
+print("=== podman proxy: same rules, podman paths")
+pf = os.path.join(tmp, "podman-fake.sock")
+fake_dockerd(pf)          # the fake only records and answers; the protocol does not matter
+pproxyp = os.path.join(tmp, "podman-ro.sock")
+pproxy = docker_ro_proxy.Proxy(pproxyp, target=pf,
+                               allowed=docker_ro_proxy.PODMAN_ALLOWED_PATH, name="podman")
+
+received.clear()
+r = talk(pproxyp, REQ("GET", "/v5.0.0/libpod/containers/json"))
+check("podman GET containers/json relays", b"200" in r and b"hello-from-fake-dockerd" in r, r[:120])
+check("the fake saw it", received == [("GET", "/v5.0.0/libpod/containers/json")], received)
+
+received.clear()
+r = talk(pproxyp, REQ("GET", "/v5.0.0/libpod/containers/abc/logs?stdout=1"))
+check("podman GET .../logs relays", b"200" in r, r[:120])
+
+received.clear()
+r = talk(pproxyp, REQ("POST", "/v5.0.0/libpod/containers/abc/start"))
+check("podman POST start gets 403", b"403" in r, r[:120])
+check("the fake received nothing", received == [], received)
+
+received.clear()
+r = talk(pproxyp, REQ("POST", "/v1.51/containers/abc/start"))
+check("a DOCKER write path is refused on the podman proxy too", b"403" in r, r[:120])
+check("the fake received nothing", received == [], received)
+# NOTE: a docker READ path (GET /v1.51/containers/json) is NOT refused here: the podman allowlist
+# makes the version prefix and libpod/ optional, so it matches. Harmless by design - the request
+# only ever reaches the podman service, which 404s it. Writes are what the filter exists for.
+
+pproxy.close()
 print(f"\nSUMMARY: {passed} passed, 0 failed")
 sys.exit(0)

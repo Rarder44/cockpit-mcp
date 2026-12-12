@@ -28,11 +28,15 @@ external LLM  --MCP-->  daemon (systemd service)  <--unix socket--  Cockpit page
   enabled, the sandbox's `/run/docker.sock` is not the real socket but a **read-only proxy** owned
   by the daemon (issue 44): GET requests on an allowlist (ps, images, logs, inspect, events, …)
   are relayed, everything else gets a 403 without reaching Docker, and pipelined smuggle attempts
-  are dropped. Your own `docker` CLI on the host is unaffected. The **containerd** socket is
-  masked in both states (issue 46): it has no read-only proxy, and full containerd control would
-  be worse than the filtered Docker API. The daemon's own control socket
-  directory is punched inside every sandbox (issue 45): it carries the Bearer token and the
-  approve/reject controls without authentication, and sandboxed commands have no need for it.
+  are dropped. Your own `docker` CLI on the host is unaffected. Podman is masked **per entry**
+  even when enabled (issue 48): whatever squats in `/run/podman` — measured: netavark's
+  `nv-proxy.sock`, a private-protocol socket no proxy can filter — stays hidden; only a real
+  `podman.sock` service socket gets the same read-only treatment, and only if the podman service
+  exists. The **containerd** socket is masked in both states (issue 46): it has no read-only
+  proxy, and full containerd control would be worse than the filtered Docker API. The daemon's
+  own control socket directory is punched inside every sandbox (issue 45): it carries the Bearer
+  token and the approve/reject controls without authentication, and sandboxed commands have no
+  need for it.
 - **Two execution modes.** `auto` runs commands immediately. `approval` parks each one until a human
   decides on the page, with an optional typed reason that goes back to the model verbatim.
 - **A complete history.** Every command, its arguments, tier, mode, decision, exit code and output,

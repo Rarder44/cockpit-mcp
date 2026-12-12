@@ -265,5 +265,40 @@ else:
             check("user tier cannot connect to docker.sock (--clear-groups holds)",
                   r.output.strip() != "CONNECTED", r.output)
 
+print("=== podman: per-entry masks even when the checkbox is on (issue 48)")
+# Measured on the live host: /run/podman squatted by netavark's nv-proxy.sock (private protocol,
+# not HTTP, no proxy possible). With the checkbox on, every entry is masked; only a real
+# podman.sock gets the proxy bind - or the mask when the proxy is not running.
+if not HAVE_BWRAP:
+    skip("podman per-entry masks", "bwrap is not installed here")
+else:
+    import tempfile
+    fake_pd = tempfile.mkdtemp(prefix="cockpit-mcp-podman-")
+    for n in ("nv-proxy.sock", "podman.sock"):
+        open(os.path.join(fake_pd, n), "w").close()
+    saved = sandbox.PODMAN_DIR
+    sandbox.PODMAN_DIR = fake_pd
+    try:
+        nv = os.path.join(fake_pd, "nv-proxy.sock")
+        pd = os.path.join(fake_pd, "podman.sock")
+        on = sandbox.build(["echo"], "read_only", dict(CFG, expose_container_sockets=True))
+        check("nv-proxy.sock is masked when on", nv in on, on)
+        # no podman-ro proxy file exists under CFG's socket dir -> fail-closed to /dev/null
+        i = on.index(pd) if pd in on else -1
+        check("podman.sock fail-closes to the mask (no proxy running)",
+              i > 0 and on[i - 2:i] == ["--dev-bind", "/dev/null"], on)
+        # now create the proxy socket file: podman.sock must get the proxy bind instead
+        os.makedirs(os.path.dirname(docker_ro_proxy.podman_sock_path(CFG)), exist_ok=True)
+        open(docker_ro_proxy.podman_sock_path(CFG), "w").close()
+        on2 = sandbox.build(["echo"], "read_only", dict(CFG, expose_container_sockets=True))
+        j = on2.index(pd) if pd in on2 else -1
+        check("podman.sock gets the proxy bind when the proxy runs",
+              j > 0 and on2[j - 1] == docker_ro_proxy.podman_sock_path(CFG), on2)
+        os.unlink(docker_ro_proxy.podman_sock_path(CFG))
+    finally:
+        sandbox.PODMAN_DIR = saved
+        import shutil as _sh
+        _sh.rmtree(fake_pd, ignore_errors=True)
+
 print(f"\nSUMMARY: {passed} passed, {failed} failed, {skipped} skipped")
 sys.exit(1 if failed else 0)

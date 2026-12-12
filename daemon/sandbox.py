@@ -72,6 +72,39 @@ def _container_socket_masks():
     return out
 
 
+def _podman_masks(cfg):
+    """bwrap argv for /run/podman when the checkbox is ON (issue 48).
+
+    Exposing the directory raw was measured to hand over whatever squats in it: on the live host
+    that was netavark's nv-proxy.sock, a systemd socket with a private (non-HTTP) protocol that
+    no proxy can filter. So every entry is masked - tmpfs for dirs, /dev/null for files and
+    sockets, the proven tricks - with ONE exception: a real podman service socket gets the
+    read-only proxy, or the mask when the proxy is not running (fail-closed, like Docker).
+    Rootless podman dirs stay punched whole: per-user services are out of scope for the proxy.
+    """
+    out = []
+    ro = docker_ro_proxy.podman_sock_path(cfg)
+    svc_name = os.path.basename(docker_ro_proxy.PODMAN_SOCK)
+    for d in [PODMAN_DIR] + sorted(glob.glob(PODMAN_USER_GLOB)):
+        if not os.path.isdir(d):
+            continue
+        if d != PODMAN_DIR:
+            out += ["--tmpfs", d]
+            continue
+        for name in sorted(os.listdir(d)):
+            p = os.path.join(d, name)
+            if name == svc_name:
+                if os.path.exists(ro):
+                    out += ["--dev-bind", ro, p]
+                else:
+                    out += ["--dev-bind", "/dev/null", p]
+            elif os.path.isdir(p):
+                out += ["--tmpfs", p]
+            else:
+                out += ["--dev-bind", "/dev/null", p]
+    return out
+
+
 class SandboxError(Exception):
     """The tier cannot be honoured. The caller turns this into a failed Result, not a crash."""
 
@@ -143,14 +176,18 @@ def build(argv, tier, cfg, uid=None):
     # runtime sockets so read_only/user cannot reach them and escape through a container.
     # issue 44: when enabled, the sandbox's docker.sock is the READ-ONLY PROXY, never the real
     # socket. Fail-closed: if the proxy is not running, mask instead of exposing the real thing.
+    # issue 48: podman is masked PER ENTRY even when enabled; only a real service socket gets
+    # the proxy, everything else in the directory stays hidden.
     if not cfg.get("expose_container_sockets"):
         base += _container_socket_masks()
-    elif os.path.exists(DOCKER_SOCK):
-        ro = docker_ro_proxy.sock_path(cfg)
-        if os.path.exists(ro):
-            base += ["--dev-bind", ro, DOCKER_SOCK]
-        else:
-            base += ["--dev-bind", "/dev/null", DOCKER_SOCK]
+    else:
+        if os.path.exists(DOCKER_SOCK):
+            ro = docker_ro_proxy.sock_path(cfg)
+            if os.path.exists(ro):
+                base += ["--dev-bind", ro, DOCKER_SOCK]
+            else:
+                base += ["--dev-bind", "/dev/null", DOCKER_SOCK]
+        base += _podman_masks(cfg)
 
     if tier == "read_only":
         # issue 46: containerd is masked in BOTH checkbox states (see the constant's comment).

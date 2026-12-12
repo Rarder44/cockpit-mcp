@@ -119,6 +119,16 @@ def main():
         print(f"[main] docker-ro proxy not started ({e}); the checkbox will mask instead",
               file=sys.stderr)
 
+    # issue 48: the same for podman's service socket. serve_podman returns None when there is no
+    # socket to target: the sandbox fail-closes to the mask. Restart the daemon after installing
+    # podman, or the listener will not appear until then.
+    pmo = None
+    try:
+        pmo = docker_ro_proxy.serve_podman(cfg)
+    except OSError as e:
+        print(f"[main] podman-ro proxy not started ({e}); the sandbox will mask",
+              file=sys.stderr)
+
     print("[main] stage 5/5 mcp endpoint")
     try:
         httpd = mcp_http.serve(cfg, con)
@@ -154,6 +164,8 @@ def main():
                 pass  # already gone
         if dro is not None:
             dro.close()
+        if pmo is not None:
+            pmo.close()
         con.close()
     if logf is not None:
         logf.close()
