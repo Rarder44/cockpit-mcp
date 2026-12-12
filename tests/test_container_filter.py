@@ -1,0 +1,269 @@
+"""One feature: the per-connection container filter (issue 52) hides and gates containers.
+
+    python3 tests/test_container_filter.py
+
+Same fake-dockerd idea as test_docker_ro_proxy.py, but the fake answers containers/json with a
+real-looking container list (two containers, two compose projects), /exec with an exec id and
+/containers/create with a container id, so the rewrite and the bookkeeping can be checked:
+read filter hides the rest in the list and 404s it on scoped paths, events passes through,
+write list gates lifecycle ops and exec (with exec-id tracking), create flag gates run/pull.
+"""
+import json
+import os
+import socket
+import sys
+import tempfile
+import threading
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from daemon import docker_ro_proxy  # noqa: E402
+
+passed = failed = 0
+
+
+def check(name, cond, detail=""):
+    global passed, failed
+    if cond:
+        print(f"  PASS  {name}")
+        passed += 1
+    else:
+        print(f"  FAIL  {name} {detail}")
+        print("\nSUMMARY: stopping at the first failure")
+        sys.exit(1)
+
+
+# ===== fake dockerd that knows the container API =====
+received = []          # (method, path) per request the fake actually saw
+LIST_MODE = "json"     # "json" or "garbage": what containers/json answers
+
+WEB_ID = "aaaa1111" + "0" * 56
+DB_ID = "bbbb2222" + "0" * 56
+CONTAINERS = [
+    {"Id": WEB_ID, "Names": ["/web-app"], "Labels": {"com.docker.compose.project": "stack"}},
+    {"Id": DB_ID, "Names": ["/db-main"], "Labels": {"com.docker.compose.project": "other"}},
+]
+
+
+def fake_dockerd(sock_path):
+    srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    srv.bind(sock_path)
+    srv.listen(4)
+
+    def loop():
+        while True:
+            try:
+                conn, _ = srv.accept()
+            except OSError:
+                return
+            threading.Thread(target=serve_one, args=(conn,), daemon=True).start()
+
+    def serve_one(conn):
+        try:
+            data = conn.recv(65536)
+            parts = data.split(b"\r\n")[0].decode().split()
+            method, path = parts[0], parts[1]
+            received.append((method, path))
+            bare = path.split("?", 1)[0]
+            if bare.endswith("/containers/json"):
+                body = (json.dumps(CONTAINERS).encode() if LIST_MODE == "json"
+                        else b"this-is-not-json")
+            elif bare.endswith("/exec"):
+                body = b'{"Warnings":null,"Id":"exec777"}'
+            elif bare.endswith("/containers/create"):
+                body = b'{"Warnings":[],"Id":"newcontainer99"}'
+            else:
+                body = b"hello-from-fake-dockerd"
+            resp = (f"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                    f"Content-Length: {len(body)}\r\n\r\n").encode() + body
+            conn.sendall(resp)
+            time.sleep(0.05)     # give the proxy time to relay before we hang up
+        except OSError:
+            pass
+        finally:
+            conn.close()
+
+    threading.Thread(target=loop, daemon=True).start()
+    return srv
+
+
+def talk(proxy_path, raw, timeout=3):
+    c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    c.settimeout(timeout)
+    c.connect(proxy_path)
+    c.sendall(raw)
+    out = b""
+    try:
+        while True:
+            chunk = c.recv(65536)
+            if not chunk:
+                break
+            out += chunk
+    except socket.timeout:
+        pass
+    c.close()
+    return out
+
+
+def body_of(resp):
+    return resp.split(b"\r\n\r\n", 1)[1] if b"\r\n\r\n" in resp else b""
+
+
+def filtered_proxy(tmp, tag, read="", write="", can_create=0):
+    """A Proxy whose target is the fake and whose filter is built like sock_for() builds it."""
+    filt = docker_ro_proxy.ContainerFilter("docker", fake_sock, read, write, can_create,
+                                           docker_ro_proxy.ALLOWED_PATH)
+    p = docker_ro_proxy.Proxy(os.path.join(tmp, f"docker-ro-{tag}.sock"), target=fake_sock,
+                              name=f"docker-{tag}", filt=filt)
+    return p, filt
+
+
+tmp = tempfile.mkdtemp(prefix="filter-test-")
+fake_sock = os.path.join(tmp, "docker.sock")
+fake_dockerd(fake_sock)
+REQ = lambda m, p: f"{m} {p} HTTP/1.1\r\nHost: docker\r\n\r\n".encode()
+
+# ===== the read filter =====
+print("=== read filter: the list only shows the listed containers")
+rp, rfilter = filtered_proxy(tmp, "read", read="web-app")
+received.clear()
+r = talk(rp.path, REQ("GET", "/v1.51/containers/json?all=1"))
+items = json.loads(body_of(r))
+check("containers/json keeps only the listed one",
+      [i["Id"] for i in items] == [WEB_ID], body_of(r)[:200])
+
+received.clear()
+r = talk(rp.path, REQ("GET", f"/v1.41/containers/{DB_ID}/logs?stdout=1"))
+check("logs of a non-listed container: 404, looks like it does not exist",
+      b"404" in r and b"No such container" in body_of(r), r[:200])
+
+r = talk(rp.path, REQ("GET", "/v1.41/containers/db-main/logs?stdout=1"))
+check("same by NAME: 404", b"404" in r and b"No such container" in body_of(r), r[:200])
+
+r = talk(rp.path, REQ("GET", f"/v1.41/containers/{WEB_ID[:12]}/stats?stream=0"))
+check("logs/stats/inspect of a listed container relay (short id)", b"200" in r, r[:120])
+
+received.clear()
+r = talk(rp.path, REQ("GET", "/v1.51/events?filters="))
+check("events passes through unfiltered (operator's choice)", b"200" in r and received, r[:120])
+
+r = talk(rp.path, REQ("GET", "/v1.51/images/json"))
+check("images/json is not container-scoped: passes through", b"200" in r, r[:120])
+rp.close()
+
+# ===== read by compose group =====
+print("=== a compose project entry covers all its containers")
+gp, gfilter = filtered_proxy(tmp, "group", read="stack")
+r = talk(gp.path, REQ("GET", "/v1.51/containers/json?all=1"))
+items = json.loads(body_of(r))
+check("the project keeps its member, hides the other project",
+      [i["Id"] for i in items] == [WEB_ID], body_of(r)[:200])
+r = talk(gp.path, REQ("GET", f"/v1.41/containers/{DB_ID}/json"))
+check("a container of another project: 404", b"404" in r, r[:120])
+gp.close()
+
+# ===== the write filter =====
+print("=== write filter: lifecycle ops only on the listed containers")
+wp, wfilter = filtered_proxy(tmp, "write", write="web-app")
+received.clear()
+r = talk(wp.path, REQ("POST", f"/v1.41/containers/{WEB_ID}/restart"))
+# the filter also fetched the container map (a GET) to resolve the id: only writes are compared
+check("POST restart on the listed container relays", b"200" in r and
+      [x for x in received if x[0] != "GET"] == [("POST", f"/v1.41/containers/{WEB_ID}/restart")],
+      received)
+
+received.clear()
+r = talk(wp.path, REQ("POST", f"/v1.41/containers/{DB_ID}/stop"))
+check("POST stop on a non-listed container: 404, no write reached the fake",
+      b"404" in r and not [x for x in received if x[0] != "GET"], (r[:120], received))
+
+received.clear()
+r = talk(wp.path, REQ("DELETE", f"/v1.41/containers/{WEB_ID}?force=1"))
+check("rm of the listed container relays", b"200" in r, r[:120])
+
+received.clear()
+r = talk(wp.path, REQ("PUT", f"/v1.41/containers/{DB_ID}/archive"))
+check("docker cp INTO a non-listed container: 404", b"404" in r and
+      not [x for x in received if x[0] != "GET"], received)
+
+print("=== exec: creation is gated, the exec id is remembered for start")
+received.clear()
+r = talk(wp.path, REQ("POST", f"/v1.41/containers/{DB_ID}/exec"))
+check("exec create on a non-listed container: 404", b"404" in r, r[:120])
+
+r = talk(wp.path, REQ("POST", f"/v1.41/containers/{WEB_ID}/exec"))
+check("exec create on the listed container relays", b"200" in r and b"exec777" in body_of(r), r[:200])
+check("the exec id was remembered", "exec777" in wfilter.exec_ids, wfilter.exec_ids)
+
+received.clear()
+r = talk(wp.path, REQ("POST", "/v1.41/exec/exec777/start"))
+check("start of the remembered exec relays", b"200" in r and
+      received == [("POST", "/v1.41/exec/exec777/start")], received)
+
+received.clear()
+r = talk(wp.path, REQ("POST", "/v1.41/exec/somebody-elses-exec/start"))
+check("start of an unknown exec: 404, fake saw nothing", b"404" in r and received == [], received)
+wp.close()
+
+# ===== the create flag =====
+print("=== create: run/pull-style operations need the flag")
+cp, cfilter = filtered_proxy(tmp, "create", write="web-app", can_create=1)
+received.clear()
+r = talk(cp.path, REQ("POST", "/v1.41/containers/create"))
+check("container create relays with the flag on", b"200" in r and b"newcontainer99" in body_of(r),
+      r[:200])
+check("the created container id is remembered", "newcontainer99" in cfilter.created_ids,
+      cfilter.created_ids)
+
+received.clear()
+r = talk(cp.path, REQ("POST", "/v1.41/containers/newcontainer99/start"))
+check("starting the just-created container works (it is nobody else's)", b"200" in r, r[:120])
+
+r = talk(cp.path, REQ("POST", "/v1.41/images/create?tag=latest"))
+check("image pull relays with the flag on", b"200" in r, r[:120])
+cp.close()
+
+nc, ncfilter = filtered_proxy(tmp, "nocreate", write="web-app", can_create=0)
+received.clear()
+r = talk(nc.path, REQ("POST", "/v1.41/containers/create"))
+check("container create is 403 with the flag off", b"403" in r and
+      not [x for x in received if x[0] != "GET"], (r[:120], received))
+r = talk(nc.path, REQ("POST", "/v1.41/images/create?tag=latest"))
+check("image pull is 403 with the flag off", b"403" in r, r[:120])
+nc.close()
+
+# ===== fail-closed: an unparseable list must not leak =====
+print("=== fail-closed on an unparseable container list")
+LIST_MODE = "garbage"
+fp, ffilter = filtered_proxy(tmp, "garbage", read="web-app")
+# the map cache may still hold the good list from an earlier proxy; this filter is fresh
+r = talk(fp.path, REQ("GET", "/v1.51/containers/json?all=1"))
+check("containers/json answers 502 instead of leaking the raw list",
+      b"502" in r and b"this-is-not-json" not in r, r[:200])
+r = talk(fp.path, REQ("GET", f"/v1.41/containers/{DB_ID}/logs"))
+check("scoped reads fail closed too", b"404" in r or b"502" in r, r[:120])
+fp.close()
+LIST_MODE = "json"
+
+# ===== the per-connection factory =====
+print("=== sock_for: per-connection sockets, cache and invalidation")
+cfg = {"socket_path": os.path.join(tmp, "run", "cockpit-mcp", "control.sock")}
+os.makedirs(os.path.dirname(cfg["socket_path"]), exist_ok=True)
+conn = {"id": 7, "name": "web", "read_list": "web-app", "write_list": "", "can_create": 0}
+p1 = docker_ro_proxy.sock_for(cfg, "docker", conn)
+p2 = docker_ro_proxy.sock_for(cfg, "docker", conn)
+check("the same proxy is reused for the same connection", p1 == p2 and p1 is not None
+      and os.path.exists(p1), p1)
+check("the path carries the connection id", p1.endswith("docker-ro.sock-7"), p1)
+shared = docker_ro_proxy.sock_for(cfg, "docker", None)
+check("a connection without a filter gets the shared path",
+      shared.endswith("docker-ro.sock"), shared)
+shared2 = docker_ro_proxy.sock_for(cfg, "docker", {"id": 8, "name": "x"})
+check("empty lists are no filter", shared2 == shared, shared2)
+docker_ro_proxy.close_for_connection(7)
+check("close_for_connection drops the cache", 7 not in [k[1] for k in docker_ro_proxy._PER_CONN],
+      docker_ro_proxy._PER_CONN)
+docker_ro_proxy.close_for_connection(8)
+
+print(f"\nSUMMARY: {passed} passed, 0 failed")
+sys.exit(0)

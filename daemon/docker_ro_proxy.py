@@ -17,12 +17,21 @@ ONE request per connection. The request is read up to the blank line and those e
 the real daemon; the proxy never reads from the client again, so pipelined bytes that arrive with
 or after the request are never forwarded. Responses stream back raw, so logs/events/stats
 work. The CLIs reconnect per operation, so Connection: close costs nothing.
+
+Issue 52: a connection may carry a container filter (read/write lists + create flag). The shared
+proxies have no filter - they cannot know who is calling - so filtered connections get their OWN
+proxy, created on demand by sock_for() and cached. The filter (ContainerFilter) hides the
+non-listed containers: containers/json is rewritten, container-scoped paths answer 404 "no such
+container", and writes/exec/create are gated per the lists. events passes through unfiltered on
+purpose (the operator does not care what names it leaks).
 """
+import json
 import os
 import re
 import socket
 import sys
 import threading
+import time
 
 # The real daemons' sockets - same constants the sandbox masks with /dev/null when hidden.
 TARGET_SOCK = "/run/docker.sock"
@@ -45,13 +54,193 @@ ALLOWED_METHODS = ("GET", "HEAD")
 
 MAX_REQUEST_BYTES = 8192           # a request line + headers; GETs carry no body
 
+# ===== issue 52: the per-connection filter =====
+
+# The label docker/podman compose stamps on every container it creates.
+COMPOSE_LABEL = {"docker": "com.docker.compose.project", "podman": "io.podman.compose.project"}
+
+# What a request is about, parsed out of the path. The version prefix and libpod/ are optional,
+# as in the podman allowlist; docker always sends them but accepting both costs nothing.
+_CIDS = re.compile(r"^/(?:v\d+(?:\.\d+)*/)?(?:libpod/)?containers/([^/]+?)(?:/|$)")
+_CIDS_LIST = re.compile(r"^/(?:v\d+(?:\.\d+)*/)?(?:libpod/)?containers/json$")
+_EXEC_CREATE = re.compile(r"^/(?:v\d+(?:\.\d+)*/)?(?:libpod/)?containers/([^/]+?)/exec$")
+_EXEC_START = re.compile(r"^/(?:v\d+(?:\.\d+)*/)?exec/([^/]+?)(?:/|$)")
+
+MAP_TTL = 5             # seconds the container map (id -> names + compose projects) is cached
+MAX_BUFFERED_BYTES = 4 * 1024 * 1024   # the buffered answers (containers/json, create, exec)
+
+
+def _entries(text):
+    """A comma-separated list entry by entry, cleaned. "/name" and "name" are the same thing."""
+    return [e.strip().lstrip("/") for e in (text or "").split(",") if e.strip()]
+
+
+class ContainerFilter:
+    """Which containers this connection may see and touch (issue 52).
+
+    Entries are container names, container ids (a prefix counts, docker-style) or compose
+    project names - a compose project is just a group of containers, matched by label. The map
+    of containers comes from the real daemon's containers/json?all=1, cached MAP_TTL seconds.
+    """
+
+    def __init__(self, api, target, read_list, write_list, can_create, allowed):
+        self.api = api
+        self.target = target
+        self.allowed = allowed     # the API's read allowlist: reads stay inside it, even filtered
+        self.label = COMPOSE_LABEL[api]
+        self.read = _entries(read_list)
+        self.write = _entries(write_list)
+        self.can_create = bool(can_create)
+        self._map = None
+        self._map_at = 0.0
+        # exec instances created through an allowed container: /exec/<id>/start is not scoped to
+        # a container, so the ids we saw being created under an allowed one are remembered here.
+        self.exec_ids = set()
+        # containers created through the create privilege: lifecycle ops on THEM must work, and
+        # they are readable (a just-created container is nobody else's).
+        self.created_ids = set()
+
+    # ===== the container map =====
+    def _list_path(self):
+        if self.api == "podman":
+            return "/v4.0/libpod/containers/json?all=1"
+        return "/v1.24/containers/json?all=1"
+
+    def container_map(self):
+        """id -> {"names": [...], "projects": [...]}. None when the daemon cannot be reached or
+        the answer is unparseable: the caller fail-closes rather than guessing."""
+        now = time.time()
+        if self._map is not None and now - self._map_at < MAP_TTL:
+            return self._map
+        body = _raw_get(self.target, self._list_path())
+        if body is None:
+            return None
+        try:
+            items = json.loads(body)
+        except Exception:
+            return None
+        m = {}
+        for it in items if isinstance(items, list) else []:
+            names = [n.lstrip("/") for n in it.get("Names") or []]
+            projects = [v for k, v in (it.get("Labels") or {}).items() if k == self.label]
+            m[it.get("Id", "")] = {"names": names, "projects": projects}
+        self._map, self._map_at = m, now
+        return m
+
+    # ===== matching =====
+    def _match(self, entries, cid, names, projects):
+        for e in entries:
+            if e and (cid == e or (len(e) >= 4 and cid.startswith(e)) or e in names or e in projects):
+                return True
+        return False
+
+    def _resolve(self, cid):
+        """(full_id, names, projects) of the container the path refers to, or None. cid may be a
+        full or short id, or a name: the CLI resolves names itself, but the API accepts them too."""
+        m = self.container_map()
+        if m is None:
+            return None
+        for full_id, info in m.items():
+            if cid == full_id or (len(cid) >= 4 and full_id.startswith(cid)) or cid in info["names"]:
+                return (full_id, info["names"], info["projects"])
+        return None
+
+    def read_ok(self, cid):
+        if cid in self.created_ids:
+            return True
+        if not self.read:
+            return True   # no read filter: everything is visible (write-only connections)
+        r = self._resolve(cid)
+        if r is None:
+            return False
+        full_id, names, projects = r
+        # write implies read: the operator may list a container as writable only
+        return (self._match(self.read, full_id, names, projects)
+                or self._match(self.write, full_id, names, projects))
+
+    def write_ok(self, cid):
+        if cid in self.created_ids:
+            return True
+        if not self.write:
+            return False
+        r = self._resolve(cid)
+        if r is None:
+            return False
+        full_id, names, projects = r
+        return self._match(self.write, full_id, names, projects)
+
+    def filter_list(self, body):
+        """The containers/json answer, keeping only the listed containers. None when the body
+        is not the expected JSON array: the caller answers 502 rather than leaking the full list."""
+        if not self.read:
+            return body
+        try:
+            items = json.loads(body)
+        except Exception:
+            return None
+        if not isinstance(items, list):
+            return None
+        kept = []
+        for it in items:
+            names = [n.lstrip("/") for n in it.get("Names") or []]
+            projects = [v for k, v in (it.get("Labels") or {}).items() if k == self.label]
+            if self._match(self.read, it.get("Id", ""), names, projects):
+                kept.append(it)
+        return json.dumps(kept).encode()
+
+    # ===== one request =====
+    def authorize(self, method, bare):
+        """Decide one request (bare = path without query). Returns:
+            ("pass", buffer)     forward it; buffer is None, "list", "exec" or "created" - the
+                                 small JSON answer of exec/created is parsed for its Id, "list"
+                                 is the containers/json rewrite
+            ("deny", code, message)
+        """
+        if method in ALLOWED_METHODS:
+            if not self.allowed.match(bare):
+                return ("deny", 403, "method/path not allowed")
+            if _CIDS_LIST.match(bare):
+                return ("pass", "list")
+            m = _CIDS.match(bare)
+            if m:
+                if self.read_ok(m.group(1)):
+                    return ("pass", None)
+                return ("deny", 404, f"No such container: {m.group(1)}")
+            # info, version, images, networks, volumes, events, pods...: nothing container-specific
+            return ("pass", None)
+
+        # ===== writes =====
+        # checked before _CIDS, which would read "create" as a container id
+        if _EXEC_START.match(bare):
+            eid = _EXEC_START.match(bare).group(1)
+            if eid in self.exec_ids:
+                return ("pass", None)
+            return ("deny", 404, "no such exec instance")
+        if bare.endswith("/containers/create"):
+            if self.can_create:
+                return ("pass", "created")
+            return ("deny", 403, "container creation is not allowed for this connection")
+        for suffix in ("images/create", "networks/create", "volumes/create"):
+            if bare.endswith("/" + suffix):
+                if self.can_create:
+                    return ("pass", None)
+                return ("deny", 403, "creation is not allowed for this connection")
+        m = _CIDS.match(bare)
+        if m:
+            if self.write_ok(m.group(1)):
+                # POST /containers/<id>/exec answers with the exec id: buffer it to remember it
+                return ("pass", "exec" if _EXEC_CREATE.match(bare) else None)
+            return ("deny", 404, f"No such container: {m.group(1)}")
+        return ("deny", 403, "not allowed on this connection")
+
 
 class Proxy:
-    def __init__(self, path, target=TARGET_SOCK, allowed=ALLOWED_PATH, name="docker"):
+    def __init__(self, path, target=TARGET_SOCK, allowed=ALLOWED_PATH, name="docker", filt=None):
         self.path = path
         self.target = target
         self.allowed = allowed
         self.name = name
+        self.filter = filt          # issue 52: None for the shared, unfiltered proxies
         self._srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
             os.unlink(path)        # a stale socket from a crashed daemon would block the bind
@@ -112,12 +301,26 @@ class Proxy:
             conn.sendall(_reply(400, "malformed request line"))
             return
         method, path = parts[0].upper(), parts[1]
+        bare = path.split("?", 1)[0]
 
         # ===== the filter =====
-        if method not in ALLOWED_METHODS or not self.allowed.match(path.split("?", 1)[0]):
-            print(f"[{self.name}-ro] refused {method} {path}", file=sys.stderr)
-            conn.sendall(_reply(403, f"read-only proxy: method/path not allowed"))
-            return
+        # Unfiltered: today's rule, strict GET/HEAD allowlist. Filtered: the filter decides -
+        # reads still have to satisfy the API allowlist (authorize checks it), writes are scoped
+        # to the listed containers, which by definition the plain allowlist never allowed.
+        buf_kind = None
+        if self.filter is None:
+            if method not in ALLOWED_METHODS or not self.allowed.match(bare):
+                print(f"[{self.name}-ro] refused {method} {path}", file=sys.stderr)
+                conn.sendall(_reply(403, "read-only proxy: method/path not allowed"))
+                return
+        else:
+            decision = self.filter.authorize(method, bare)
+            if decision[0] == "deny":
+                _, code, message = decision
+                print(f"[{self.name}-ro] refused {method} {path}: {message}", file=sys.stderr)
+                conn.sendall(_json_reply(code, message))
+                return
+            _, buf_kind = decision
 
         # ===== forward, then never read from the client again =====
         # Connection: close is rewritten in, so the real daemon does not keep the connection.
@@ -133,7 +336,17 @@ class Proxy:
             return
         up.sendall(out)
 
-        # ===== stream the response back raw =====
+        # ===== the answer =====
+        if buf_kind:
+            # the few paths whose answer must be parsed (issue 52): read it whole, transform, resend
+            resp = _read_response(up)
+            up.close()
+            if resp is None:
+                conn.sendall(_reply(502, "daemon answer unreadable"))
+                return
+            _send_transformed(conn, resp, self.filter, buf_kind)
+            return
+        # stream the response back raw
         while True:
             chunk = up.recv(65536)
             if not chunk:
@@ -148,9 +361,106 @@ def _reply(code, text):
             f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n").encode() + body
 
 
+def _json_reply(code, message):
+    """A docker-style error body: the CLI shows {"message": ...} and nothing else matters."""
+    body = json.dumps({"message": message}).encode()
+    return (f"HTTP/1.1 {code} Error\r\nContent-Type: application/json\r\n"
+            f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n").encode() + body
+
+
 def _rewrite_connection_close(lines):
     kept = [ln for ln in lines if not ln.lower().startswith("connection:")]
     return "\r\n".join(kept + ["Connection: close"]).encode()
+
+
+def _dechunk(data):
+    """A chunked body that is already fully in memory. Garbage stops the loop: what was decoded
+    so far is returned, and the JSON parse of the caller decides."""
+    out = b""
+    while True:
+        i = data.find(b"\r\n")
+        if i < 0:
+            break
+        try:
+            n = int(data[:i], 16)
+        except ValueError:
+            break
+        if n == 0:
+            break
+        out += data[i + 2:i + 2 + n]
+        data = data[i + 2 + n + 2:]
+    return out
+
+
+def _read_response(up):
+    """Read a whole small HTTP response from the daemon. (status_line, body) or None on failure.
+    Only the buffered paths of issue 52 use it; everything else still streams raw."""
+    data = b""
+    while b"\r\n\r\n" not in data:
+        chunk = up.recv(65536)
+        if not chunk:
+            return None
+        data += chunk
+    head, _, body = data.partition(b"\r\n\r\n")
+    chunked = b"transfer-encoding" in head.lower() and b"chunked" in head.lower()
+    total = len(data)
+    while total < MAX_BUFFERED_BYTES:
+        chunk = up.recv(65536)
+        if not chunk:
+            break
+        body += chunk
+        total += len(chunk)
+    else:
+        return None             # bigger than the buffer cap: refuse rather than half-parse
+    if chunked:
+        body = _dechunk(body)
+    lines = head.decode("utf-8", "replace").split("\r\n")
+    return (lines[0] if lines else "HTTP/1.1 200 OK"), body
+
+
+def _send_transformed(conn, resp, filt, kind):
+    """Resend a buffered answer, after the per-kind transformation (issue 52)."""
+    status, body = resp
+    if kind == "list":
+        body = filt.filter_list(body)
+        if body is None:
+            conn.sendall(_reply(502, "cannot filter the container list"))
+            return
+    elif kind in ("exec", "created"):
+        # the operation went through whatever we parse here; a parse miss costs bookkeeping only
+        try:
+            eid = json.loads(body).get("Id", "")
+            if eid:
+                (filt.exec_ids if kind == "exec" else filt.created_ids).add(eid)
+        except Exception:
+            pass
+    parts = status.split()
+    code = parts[1] if len(parts) > 1 else "200"
+    head = (f"HTTP/1.1 {code} OK\r\nContent-Type: application/json\r\n"
+            f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n").encode()
+    conn.sendall(head + body)
+
+
+def _raw_get(target, path):
+    """One GET straight to the real daemon (never through a filter), body only. None on failure."""
+    try:
+        up = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        up.settimeout(5)
+        up.connect(target)
+        up.sendall(f"GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n".encode())
+        data = b""
+        while True:
+            chunk = up.recv(65536)
+            if not chunk:
+                break
+            data += chunk
+        up.close()
+    except OSError:
+        return None
+    head, _, body = data.partition(b"\r\n\r\n")
+    if b"transfer-encoding" in head.lower() and b"chunked" in head.lower():
+        body = _dechunk(body)
+    return body
 
 
 def serve(cfg):
@@ -180,3 +490,71 @@ def sock_path(cfg):
 
 def podman_sock_path(cfg):
     return os.path.join(os.path.dirname(cfg["socket_path"]), PODMAN_SUFFIX)
+
+
+# ===== issue 52: the per-connection proxies =====
+
+_PER_CONN = {}           # (api, conn_id) -> Proxy, created on demand
+_PER_LOCK = threading.Lock()
+
+
+def _filtered(conn):
+    """True when the connection carries a container filter worth a proxy of its own."""
+    if not conn:
+        return False
+    return bool((conn.get("read_list") or "").strip()
+                or (conn.get("write_list") or "").strip()
+                or conn.get("can_create"))
+
+
+def sock_conn_path(cfg, conn_id):
+    return os.path.join(os.path.dirname(cfg["socket_path"]), f"{SUFFIX}-{conn_id}")
+
+
+def podman_conn_path(cfg, conn_id):
+    return os.path.join(os.path.dirname(cfg["socket_path"]), f"{PODMAN_SUFFIX}-{conn_id}")
+
+
+def sock_for(cfg, api, conn=None):
+    """Which proxy socket the sandbox should bind for this run.
+
+    No filter -> the shared proxy path (the caller fail-closes to the mask when it does not
+    exist). Filter -> a per-connection proxy, created on demand and cached; None when it cannot
+    start (same fail-closed rule). control.py drops the cache when the page edits the lists."""
+    shared = sock_path(cfg) if api == "docker" else podman_sock_path(cfg)
+    if not _filtered(conn):
+        return shared
+    key = (api, conn.get("id"))
+    with _PER_LOCK:
+        if key in _PER_CONN:
+            return _PER_CONN[key].path
+        try:
+            if api == "podman":
+                if not os.path.exists(PODMAN_SOCK):
+                    return None
+                p = Proxy(podman_conn_path(cfg, conn["id"]), PODMAN_SOCK,
+                          allowed=PODMAN_ALLOWED_PATH, name=f"podman-{conn.get('name', key[1])}",
+                          filt=ContainerFilter("podman", PODMAN_SOCK, conn.get("read_list"),
+                                               conn.get("write_list"), conn.get("can_create"),
+                                               PODMAN_ALLOWED_PATH))
+            else:
+                p = Proxy(sock_conn_path(cfg, conn["id"]), TARGET_SOCK,
+                          name=f"docker-{conn.get('name', key[1])}",
+                          filt=ContainerFilter("docker", TARGET_SOCK, conn.get("read_list"),
+                                               conn.get("write_list"), conn.get("can_create"),
+                                               ALLOWED_PATH))
+        except OSError as e:
+            print(f"[{api}-ro] cannot start the per-connection proxy for {conn.get('name')}: {e}",
+                  file=sys.stderr)
+            return None
+        _PER_CONN[key] = p
+        print(f"[{api}-ro] per-connection proxy for '{conn.get('name')}' on {p.path}")
+        return p.path
+
+
+def close_for_connection(conn_id):
+    """Drop the cached per-connection proxies of one registration: the page just changed its
+    lists, and the next command must get proxies built from the new ones."""
+    with _PER_LOCK:
+        for key in [k for k in _PER_CONN if k[1] == conn_id]:
+            _PER_CONN.pop(key).close()

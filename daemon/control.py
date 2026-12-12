@@ -16,7 +16,9 @@ uses for podman.socket) and speaks one JSON object per line: a request in, a res
     {"cmd": "settings"}                    the system tier/mode (issue 24)
     {"cmd": "set_settings", "tier": "...", "mode": "..."}   change and persist them
     {"cmd": "token"} / {"cmd": "regenerate_token"}          the one Bearer token, or a new one
-    {"cmd": "add_connection", "name": "...", "tier": "...", "mode": "..."}
+    {"cmd": "add_connection", "name": "...", "tier": "...", "mode": "...",
+     "read_list": "web,db", "write_list": "web", "can_create": false}
+    {"cmd": "update_connection", "id": 3, "read_list": "...", "write_list": "...", "can_create": true}
     {"cmd": "revoke_connection", "id": 3}
 
 `watch` exists so the page does not poll: the daemon pushes "pending", "resolved" (decision made)
@@ -32,7 +34,7 @@ import threading
 
 import secrets
 
-from . import approval, db
+from . import approval, db, docker_ro_proxy
 
 db_TIERS = ("read_only", "user", "admin")
 db_MODES = ("auto", "approval")
@@ -143,10 +145,29 @@ def handle_line(line, ctx, conn=None):
             # generate the token here, on the host: it never travels over the socket and is never
             # stored, only shown once so the operator can paste it into their MCP client.
             token = secrets.token_urlsafe(24)
-            if db.add_connection(ctx["con"], name, token, tier, mode) is None:
+            # issue 52: the container permissions are optional at creation; empty = no filter
+            read_list = (req.get("read_list") or "").strip() or None
+            write_list = (req.get("write_list") or "").strip() or None
+            can_create = bool(req.get("can_create"))
+            if db.add_connection(ctx["con"], name, token, tier, mode,
+                                 read_list=read_list, write_list=write_list,
+                                 can_create=can_create) is None:
                 return json.dumps({"ok": False, "error": "cannot register that name (already taken?)"})
             return json.dumps({"ok": True, "name": name, "tier": tier, "mode": mode,
                                "token": token, "note": "shown once, never stored"})
+
+        if cmd == "update_connection":
+            # issue 52: change the container permissions of one registration. The cached
+            # per-connection proxies are dropped so the next command is served by proxies built
+            # from the new lists.
+            conn_id = int(req.get("id", 0))
+            read_list = (req.get("read_list") or "").strip() or None
+            write_list = (req.get("write_list") or "").strip() or None
+            can_create = bool(req.get("can_create"))
+            ok = db.update_connection(ctx["con"], conn_id, read_list, write_list, can_create)
+            if ok:
+                docker_ro_proxy.close_for_connection(conn_id)
+            return json.dumps({"ok": ok})
 
         if cmd == "revoke_connection":
             ok = db.revoke_connection(ctx["con"], int(req.get("id", 0)))

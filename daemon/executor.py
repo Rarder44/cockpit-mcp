@@ -19,16 +19,17 @@ class Result:
         self.duration_ms = duration_ms
 
 
-def run(argv, cwd=None, timeout=30, tier="read_only", cfg=None, uid=None, stdin=None):
+def run(argv, cwd=None, timeout=30, tier="read_only", cfg=None, uid=None, stdin=None, conn=None):
     """Run argv in cwd under the given tier. Never raises: a failure comes back as a Result with a
     non-zero exit code. stdin (issue 51): optional bytes/str fed to the command - the file tools
-    carry megabytes this way, because argv cannot."""
+    carry megabytes this way, because argv cannot. conn (issue 52): the caller's connection row,
+    so the sandbox can bind that connection's container-filter proxy."""
     if not argv or not isinstance(argv, list):
         return Result(-1, f"argv must be a non-empty list, got {argv!r}", 0)
 
     cfg = cfg or {}
     try:
-        argv = sandbox.build(argv, tier, cfg, uid=uid)
+        argv = sandbox.build(argv, tier, cfg, uid=uid, conn=conn)
     except sandbox.SandboxError as e:
         # the tier could not be enforced. Refusing is safer than running it unprotected.
         print(f"[executor] tier {tier} refused: {e}", file=sys.stderr)

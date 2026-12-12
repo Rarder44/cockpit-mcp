@@ -40,6 +40,8 @@ CREATE INDEX IF NOT EXISTS calls_created ON calls (created_at DESC);
 
 -- Which MCP clients may connect, and what they are allowed to do. The token itself is never
 -- stored: only its sha256. It is shown once, when it is created.
+-- issue 52: read_list/write_list are comma-separated container names, ids (prefix) or compose
+-- project names; empty read_list = no filter. can_create unlocks run/pull-style operations.
 CREATE TABLE IF NOT EXISTS connections (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     name        TEXT    NOT NULL UNIQUE,
@@ -47,7 +49,10 @@ CREATE TABLE IF NOT EXISTS connections (
     tier        TEXT    NOT NULL,
     mode        TEXT    NOT NULL,
     enabled     INTEGER NOT NULL DEFAULT 1,
-    created_at  REAL    NOT NULL
+    created_at  REAL    NOT NULL,
+    read_list   TEXT,
+    write_list  TEXT,
+    can_create  INTEGER NOT NULL DEFAULT 0
 );
 
 -- System-wide settings (issue 24): the page's tier/mode dropdowns and the single Bearer token.
@@ -78,6 +83,14 @@ def connect(path):
         con = sqlite3.connect(path, check_same_thread=False)
         con.row_factory = sqlite3.Row
         con.executescript(SCHEMA)
+        con.commit()
+        # issue 52 migration: CREATE TABLE IF NOT EXISTS never touches an existing table, so the
+        # three new columns are added by hand on old databases.
+        have = [r["name"] for r in con.execute("PRAGMA table_info(connections)")]
+        for col, ddl in (("read_list", "TEXT"), ("write_list", "TEXT"),
+                         ("can_create", "INTEGER NOT NULL DEFAULT 0")):
+            if col not in have:
+                con.execute(f"ALTER TABLE connections ADD COLUMN {col} {ddl}")
         con.commit()
         global CON
         CON = con
@@ -205,21 +218,34 @@ def set_setting(con, key, value):
         return False
 
 
-def add_connection(con, name, token, tier, mode):
-    """Register a client. Returns (id, token) or None. The token is stored only as a hash."""
+def add_connection(con, name, token, tier, mode, read_list=None, write_list=None, can_create=0):
+    """Register a client. Returns the row id, or None. The token is stored only as a hash."""
     import hashlib
     try:
         h = hashlib.sha256(token.encode()).hexdigest()
         with _LOCK:
             cur = con.execute(
-                "INSERT INTO connections (name, token_hash, tier, mode, enabled, created_at) "
-                "VALUES (?, ?, ?, ?, 1, ?)",
-                (name, h, tier, mode, time.time()))
+                "INSERT INTO connections (name, token_hash, tier, mode, enabled, created_at, "
+                "read_list, write_list, can_create) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?)",
+                (name, h, tier, mode, time.time(), read_list, write_list, int(bool(can_create))))
             con.commit()
             return cur.lastrowid
     except Exception as e:
         print(f"[db] cannot add connection {name}: {e}", file=sys.stderr)
         return None
+
+
+def update_connection(con, conn_id, read_list, write_list, can_create):
+    """Set the container permissions of one registration (issue 52). Returns True on success."""
+    try:
+        with _LOCK:
+            con.execute("UPDATE connections SET read_list=?, write_list=?, can_create=? WHERE id=?",
+                        (read_list, write_list, int(bool(can_create)), conn_id))
+            con.commit()
+            return True
+    except Exception as e:
+        print(f"[db] cannot update connection {conn_id}: {e}", file=sys.stderr)
+        return False
 
 
 def lookup_token(con, token):
@@ -241,7 +267,8 @@ def connections(con):
     """Every registration, without any secret. Returns [] on failure."""
     try:
         with _LOCK:
-            rows = con.execute("SELECT id, name, tier, mode, enabled, created_at "
+            rows = con.execute("SELECT id, name, tier, mode, enabled, created_at, "
+                               "read_list, write_list, can_create "
                                "FROM connections ORDER BY id").fetchall()
         return [dict(r) for r in rows]
     except Exception as e:

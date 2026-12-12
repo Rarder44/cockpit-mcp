@@ -133,7 +133,8 @@ class Handler(BaseHTTPRequestHandler):
     def _identity(self):
         """Who is calling, and what they are allowed to do.
 
-        Returns (tier, mode, connection_name) or None when a token is required but missing/unknown.
+        Returns (tier, mode, connection_name, conn) - conn is the connection ROW (issue 52: its
+        container lists reach the sandbox) or None for the system token and the no-token default.
         The token is never logged and never stored: only its hash is.
         """
         cfg = self.server.ctx["cfg"]
@@ -146,14 +147,14 @@ class Handler(BaseHTTPRequestHandler):
         # whatever tier/mode the page's settings bar currently holds.
         sys_tok = db.get_setting(self.server.ctx["con"], "system_token")
         if sys_tok and token == sys_tok:
-            return cfg["default_tier"], cfg["default_mode"], "system"
+            return cfg["default_tier"], cfg["default_mode"], "system", None
 
         conn = db.lookup_token(self.server.ctx["con"], token)
         if conn is not None:
-            return conn["tier"], conn["mode"], conn["name"]
+            return conn["tier"], conn["mode"], conn["name"], conn
 
         if not cfg.get("require_token"):
-            return cfg["default_tier"], cfg["default_mode"], "default"
+            return cfg["default_tier"], cfg["default_mode"], "default", None
         return None
 
     def do_POST(self):
@@ -261,7 +262,7 @@ class Handler(BaseHTTPRequestHandler):
             print(f"[mcp] refused a call from {self.client_address[0]}: no valid token")
             self._rpc_error(-32001, "unauthorised: no valid token", msg_id, http=401)
             return
-        tier, mode, conn_name = ident
+        tier, mode, conn_name, conn_row = ident
 
         # issue 51: the read_only gate lives here, after identity, not in the sandbox: its
         # writable folders are ephemeral, so an upload there cannot mean what it looks like.
@@ -295,7 +296,8 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         res = executor.run(run_argv, cwd=cwd, timeout=ctx["cfg"]["command_timeout_sec"],
-                           tier=tier, cfg=ctx["cfg"], uid=ctx["cfg"].get("user_uid"), stdin=stdin)
+                           tier=tier, cfg=ctx["cfg"], uid=ctx["cfg"].get("user_uid"), stdin=stdin,
+                           conn=conn_row)
         db.finish(ctx["con"], row_id, res.exit_code, res.output, res.duration_ms,
                   ctx["cfg"]["max_output_bytes"], approval=decision)
         # issue 39: the command has run; push the finished row to the page instead of waiting for

@@ -38,6 +38,14 @@ external LLM  --MCP-->  daemon (systemd service)  <--unix socket--  Cockpit page
   own control socket directory is punched inside every sandbox (issue 45): it carries the Bearer
   token and the approve/reject controls without authentication, and sandboxed commands have no
   need for it.
+- **Per-connection container permissions** (issue 52). Each registered MCP client can be limited
+  to a subset of containers, by name, id (prefix) or compose project (the whole group). Three
+  privileges per token: a **read** list (the model only sees those containers — the list answers
+  only with them, everything else looks like it does not exist), a **write** list (lifecycle ops,
+  `docker cp` and exec on those containers only), and a **create** flag (run/pull-style
+  operations that are not scoped to one container). Filtered clients get their own proxy socket;
+  a token with empty lists keeps seeing everything, as before. `events` passes through unfiltered
+  on purpose. Managed on the page, in the MCP clients card.
 - **Two execution modes.** `auto` runs commands immediately. `approval` parks each one until a human
   decides on the page, with an optional typed reason that goes back to the model verbatim.
 - **A complete history.** Every command, its arguments, tier, mode, decision, exit code and output,
@@ -116,6 +124,7 @@ python3 tests/test_history.py         # the command is recorded with its outcome
 python3 tests/test_mcp_tools.py       # an MCP client can handshake and run a command
 python3 tests/test_file_tools.py      # the download/upload tools through the tier sandbox
 python3 tests/test_docker_ro_proxy.py # the read-only container proxies
+python3 tests/test_container_filter.py # the per-connection container filter (issue 52)
 python3 tests/test_user_name.py       # the dedicated sandbox account resolves
 python3 tests/test_sandbox.py         # the tiers contain the command   (needs root)
 python3 tests/test_approval.py        # park, approve, reject, timeout

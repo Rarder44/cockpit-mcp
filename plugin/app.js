@@ -34,6 +34,7 @@ var installDone = false; // issue 50: l'install e' finito bene: la pagina gira a
 var UPDATE_CACHE = "/tmp/cockpit-mcp-update-latest.sh";
 var UPDATE_CHECK_TIMEOUT = 15000;  // ms: oltre questo il check e' "appeso", non attende per sempre
 var calls = [];          // newest first
+var conns = [];          // the registered MCP clients (issue 52), never their tokens
 var pending = {};        // id -> call, the ones waiting for a human
 var reasonFor = {};      // id -> the text typed in the reason box
 var detailData = {};     // id -> the full call (output included), fetched on first expand
@@ -70,6 +71,8 @@ function connect() {
         // settings and token fill the top bar / settings bar (issue 24)
         send({ cmd: "settings" });
         send({ cmd: "token" });
+        // issue 52: the registered clients, with their container permissions
+        send({ cmd: "connections" });
         // issue 36: subscribe to the pushed events and fetch whatever is already parked, so a
         // command from the MCP server shows up - with its buttons - without a reload.
         send({ cmd: "watch" });
@@ -367,6 +370,13 @@ function onLine(text) {
             }
         }
         else if (msg.kind === "token") { $("token-input").value = msg.token; }
+        // issue 52: the client list; and the one-time token of a freshly added client
+        else if (msg.connections) { conns = msg.connections; renderConns(); }
+        else if (msg.token && msg.ok) {
+            $("conns-note").textContent = "Token for \"" + (msg.name || "") + "\": " + msg.token
+                + " \u2014 shown once, never stored again";
+            send({ cmd: "connections" });
+        }
     }
 }
 
@@ -481,6 +491,38 @@ function renderApprovals() {
 function render() {
     renderCalls();
     renderApprovals();
+}
+
+// ===== MCP clients (issue 52) =====
+// Each client may be limited to a subset of containers. The lists are comma-separated container
+// names, ids (a prefix counts) or compose project names (the whole group). Inputs are read by id
+// on Save, and the list is only re-rendered when the daemon sends it back, so typing is not lost.
+function renderConns() {
+    var html = "";
+    conns.forEach(function (c) {
+        html += '<div class="conn-row">'
+            + '<div class="conn-head"><b>' + esc(c.name) + "</b> "
+            +   '<span class="chip">' + esc(c.tier) + "</span> "
+            +   '<span class="chip">' + esc(c.mode) + "</span>"
+            +   (c.enabled ? "" : ' <span class="chip chip-bad">revoked</span>')
+            +   '<button class="btn btn-ghost" data-act="revoke" data-id="' + esc(c.id)
+            +     '" title="Disable this token">Revoke</button></div>'
+            + '<div class="conn-fields">'
+            +   '<label>read <input type="text" id="conns-read-' + esc(c.id) + '" value="'
+            +     esc(c.read_list || "") + '" placeholder="every container"></label>'
+            +   '<label>write <input type="text" id="conns-write-' + esc(c.id) + '" value="'
+            +     esc(c.write_list || "") + '" placeholder="nothing"></label>'
+            +   '<label><input type="checkbox" id="conns-create-' + esc(c.id) + '"'
+            +     (c.can_create ? " checked" : "") + '> may create containers / pull</label>'
+            +   '<button class="btn btn-ghost" data-act="save-conns" data-id="' + esc(c.id)
+            +     '">Save</button>'
+            + '</div>'
+            + '<div class="hint">comma-separated: container name, id or compose project. '
+            +   'empty read = sees every container; write implies read</div>'
+            + "</div>";
+    });
+    if (!conns.length) html = '<p class="empty">No MCP clients registered yet.</p>';
+    $("conns-list").innerHTML = html;
 }
 
 // The clipboard, with the button itself as feedback. Cockpit serves https, so the async API works.
@@ -602,6 +644,32 @@ function attachEvents() {
 
     $("approval-list").addEventListener("input", function (e) {
         if (e.target.classList.contains("reason")) reasonFor[e.target.getAttribute("data-id")] = e.target.value;
+    });
+
+    // MCP clients (issue 52): add, save the container permissions, revoke. The buttons are
+    // re-created on every render, so the handler lives on the container.
+    $("conns-add-btn").addEventListener("click", function () {
+        var name = $("conns-name").value.trim();
+        if (!name) return;
+        send({ cmd: "add_connection", name: name, tier: $("conns-tier").value,
+               mode: $("conns-mode").value });
+        $("conns-name").value = "";
+    });
+    $("conns-list").addEventListener("click", function (e) {
+        var btn = e.target.closest("button[data-act]");
+        if (!btn) return;
+        var act = btn.getAttribute("data-act");
+        var id = btn.getAttribute("data-id");
+        if (act === "revoke") {
+            send({ cmd: "revoke_connection", id: Number(id) });
+            send({ cmd: "connections" });
+        } else if (act === "save-conns") {
+            send({ cmd: "update_connection", id: Number(id),
+                   read_list: $("conns-read-" + id).value,
+                   write_list: $("conns-write-" + id).value,
+                   can_create: $("conns-create-" + id).checked });
+            send({ cmd: "connections" });
+        }
     });
 }
 

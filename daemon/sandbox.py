@@ -73,7 +73,7 @@ def _container_socket_masks():
     return out
 
 
-def _podman_masks(cfg):
+def _podman_masks(cfg, conn=None):
     """bwrap argv for /run/podman when the checkbox is ON (issue 48).
 
     Exposing the directory raw was measured to hand over whatever squats in it: on the live host
@@ -82,9 +82,11 @@ def _podman_masks(cfg):
     sockets, the proven tricks - with ONE exception: a real podman service socket gets the
     read-only proxy, or the mask when the proxy is not running (fail-closed, like Docker).
     Rootless podman dirs stay punched whole: per-user services are out of scope for the proxy.
+    issue 52: conn may carry a container filter, in which case sock_for() hands a per-connection
+    proxy (created on demand) instead of the shared one.
     """
     out = []
-    ro = docker_ro_proxy.podman_sock_path(cfg)
+    ro = docker_ro_proxy.sock_for(cfg, "podman", conn)
     svc_name = os.path.basename(docker_ro_proxy.PODMAN_SOCK)
     for d in [PODMAN_DIR] + sorted(glob.glob(PODMAN_USER_GLOB)):
         if not os.path.isdir(d):
@@ -138,8 +140,11 @@ def _limits_prefix(cfg):
     return ("; ".join(parts) + "; " if parts else "") + 'exec "$@"'
 
 
-def build(argv, tier, cfg, uid=None):
+def build(argv, tier, cfg, uid=None, conn=None):
     """Return the argv to execute for this tier.
+
+    conn (issue 52) is the connection row of the caller, or None: when it carries a container
+    filter the sandbox binds that connection's proxy instead of the shared one.
 
     Raises SandboxError if the tier is unknown or the containment it needs is missing. It never
     returns something weaker than asked for: without bubblewrap the read-only tier fails instead of
@@ -183,12 +188,14 @@ def build(argv, tier, cfg, uid=None):
         base += _container_socket_masks()
     else:
         if os.path.exists(DOCKER_SOCK):
-            ro = docker_ro_proxy.sock_path(cfg)
-            if os.path.exists(ro):
+            # issue 52: sock_for returns the shared proxy path, or a per-connection one when the
+            # caller's token carries a container filter (None when it cannot start -> mask)
+            ro = docker_ro_proxy.sock_for(cfg, "docker", conn)
+            if ro and os.path.exists(ro):
                 base += ["--dev-bind", ro, DOCKER_SOCK]
             else:
                 base += ["--dev-bind", "/dev/null", DOCKER_SOCK]
-        base += _podman_masks(cfg)
+        base += _podman_masks(cfg, conn)
 
     if tier == "read_only":
         # issue 46/49: the whole containerd directory is punched in BOTH checkbox states (see the

@@ -112,6 +112,30 @@
             <div id="approval-list"></div>
         </section>
 
+        <!-- ===== MCP clients (issue 52): the registered tokens and, per token, which containers
+             it may see and work on. Empty read list = sees everything; write implies read. ===== -->
+        <details class="card conns">
+            <summary>
+                <h2>MCP clients</h2>
+                <span class="count hint">each token can be limited to some containers</span>
+            </summary>
+            <div id="conns-note" class="hint conns-note"></div>
+            <div id="conns-list"><p class="empty">loading&hellip;</p></div>
+            <div class="conns-add">
+                <input id="conns-name" type="text" placeholder="new client name">
+                <select id="conns-tier">
+                    <option value="read_only">read_only</option>
+                    <option value="user">user</option>
+                    <option value="admin">admin</option>
+                </select>
+                <select id="conns-mode">
+                    <option value="approval">approval</option>
+                    <option value="auto">auto</option>
+                </select>
+                <button id="conns-add-btn" type="button" class="btn btn-ghost">Add client</button>
+            </div>
+        </details>
+
         <!-- ===== The daemon's own log: compact (collapsed) by default ===== -->
         <details class="card daemon-log">
             <summary>

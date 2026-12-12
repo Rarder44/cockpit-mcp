@@ -19,6 +19,7 @@ Drive it by hand:
     python3 tests/test_daemon_log.py   # log tee + log_path config default (issue 20)
     python3 tests/test_sandbox.py          # only meaningful as root
     python3 tests/test_docker_ro_proxy.py  # the read-only Docker proxy against a fake dockerd
+    python3 tests/test_container_filter.py # the per-connection container filter (issue 52)
     python3 tests/test_user_name.py        # the dedicated sandbox account name resolves to a uid
     python3 tests/test_file_tools.py       # the download/upload MCP tools through the tier sandbox
     python3 tests/test_approval.py
