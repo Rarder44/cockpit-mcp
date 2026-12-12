@@ -301,3 +301,22 @@ details.card summary h2 { font-size: .95rem; margin: 0; }
 .conns-add input[type="text"] {
     font-size: .82rem; padding: .3rem .5rem; border: 1px solid var(--line); border-radius: 6px;
 }
+
+/* ===== the Docker policy section (issue 52 UI) ===== */
+
+.docker-section { margin-top: .6rem; border-top: 1px solid var(--line); }
+.pol-box { padding: .5rem .8rem; border-bottom: 1px solid var(--line); }
+.pol-box:last-child { border-bottom: 0; }
+.pol-title { font-size: .8rem; font-weight: 600; display: flex; justify-content: space-between;
+             align-items: center; gap: .5rem; margin-bottom: .3rem; }
+.pol-title .pol-all { font-weight: 400; color: var(--ink-soft); font-size: .74rem;
+                      display: flex; gap: .3rem; align-items: center; }
+.pol-box .hint { padding: 0; }
+.pol-list { max-height: 14rem; overflow: auto; margin-top: .3rem; }
+.pol-row { display: flex; justify-content: space-between; align-items: center; gap: .5rem;
+           padding: .15rem 0; }
+.pol-group { font-size: .72rem; font-weight: 600; color: var(--ink-soft);
+             border-top: 1px dashed var(--line); margin-top: .3rem; padding-top: .25rem; }
+.pol-name { font-family: var(--mono); font-size: .78rem; overflow: hidden;
+            text-overflow: ellipsis; white-space: nowrap; }
+.pol-sel { font-size: .74rem; padding: .1rem .2rem; }

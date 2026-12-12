@@ -51,14 +51,14 @@
          above the table. -->
     <aside class="card side-menu">
         <div class="card-head"><h2>Settings</h2></div>
-        <label class="set">tier
+        <label class="set">filesystem
             <select id="set-tier">
-                <option value="read_only">read_only</option>
+                <option value="read_only">read-only</option>
+                <option value="admin">read-write</option>
                 <option value="user">user</option>
-                <option value="admin">admin</option>
             </select>
         </label>
-        <span class="hint">what a command may touch</span>
+        <span class="hint">what a command may touch on the host</span>
         <label class="set">mode
             <select id="set-mode">
                 <option value="approval">approval</option>
@@ -74,6 +74,29 @@
             </label>
             <span id="docker-warn" class="danger-warn" hidden>&#9888; warning: Docker and Podman are not mounted read-only &mdash; a read-only command could run commands inside a container</span>
         </span>
+        <!-- issue 52 UI: with the switch ON, the policy appears here. General: the create flag
+             (removing a container counts as read-write on it, chosen per container below).
+             Containers: the live list, grouped by compose project, one dropdown each. -->
+        <div id="docker-section" class="docker-section" hidden>
+            <div class="pol-box">
+                <div class="pol-title">General</div>
+                <label class="set"><input type="checkbox" id="pol-create"> create containers, pull images</label>
+                <div class="hint">removing a container counts as read-write on it, chosen per container below</div>
+            </div>
+            <div class="pol-box">
+                <div class="pol-title">Containers
+                    <label class="set pol-all">apply to all
+                        <select id="pol-all">
+                            <option value="">&hellip;</option>
+                            <option value="hidden">hidden</option>
+                            <option value="read">read</option>
+                            <option value="rw">read-write</option>
+                        </select>
+                    </label>
+                </div>
+                <div id="pol-list" class="pol-list"><p class="empty">loading&hellip;</p></div>
+            </div>
+        </div>
     </aside>
 
     <main>

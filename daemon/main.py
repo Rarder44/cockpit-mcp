@@ -3,6 +3,7 @@
     python3 -m daemon.main            # uses config.ini
     python3 -m daemon.main path.ini   # uses another file
 """
+import json
 import os
 import secrets
 import sys
@@ -128,6 +129,13 @@ def main():
     except OSError as e:
         print(f"[main] podman-ro proxy not started ({e}); the sandbox will mask",
               file=sys.stderr)
+
+    # issue 52 UI: the system container policy (the page's Docker section) shapes the shared
+    # proxies. Load what the operator saved; every set_container_policy re-applies it.
+    try:
+        docker_ro_proxy.apply_policy(json.loads(db.get_setting(con, "container_policy") or "{}"))
+    except Exception:
+        pass   # a corrupt policy must not stop the daemon: the proxies keep their defaults
 
     print("[main] stage 5/5 mcp endpoint")
     try:

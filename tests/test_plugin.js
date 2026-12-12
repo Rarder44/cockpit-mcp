@@ -330,6 +330,38 @@ console.log("=== a dead daemon is reported, and offers to fix it");
     check("add sends the trimmed name, tier and mode",
           add && add.name === "bot2" && add.tier === "user" && add.mode === "approval", add);
 
+    console.log("=== the Docker policy section (issue 52 UI)");
+    fire("message", JSON.stringify({ ok: true, kind: "container_list", containers: {
+        docker: [ { id: "idweb", names: ["web"], project: "stack" },
+                  { id: "iddb", names: ["db"], project: "" } ],
+        podman: [] } }));
+    fire("message", JSON.stringify({ ok: true, kind: "container_policy",
+                                     policy: { create: true, decisions: { iddb: "rw" } } }));
+    check("the containers render, grouped by project",
+          /stack/.test(get("pol-list").innerHTML) && /web/.test(get("pol-list").innerHTML)
+          && /db/.test(get("pol-list").innerHTML), get("pol-list").innerHTML);
+    check("the create checkbox reflects the policy", get("pol-create").checked === true);
+    check("the saved decision shows as selected",
+          /value="rw" selected/.test(get("pol-list").innerHTML), get("pol-list").innerHTML);
+
+    // apply to all: every listed container gets the chosen value, in one save
+    clearSent();
+    get("pol-all").value = "hidden";
+    (get("pol-all").listeners.change || []).forEach(function (f) { f({}); });
+    var polSave = sent.filter(function (m) { return m.cmd === "set_container_policy"; }).pop();
+    check("apply-to-all saves hidden for every container",
+          polSave && polSave.policy.decisions.idweb === "hidden"
+          && polSave.policy.decisions.iddb === "hidden" && polSave.policy.create === true, polSave);
+
+    // a single dropdown change saves just that decision
+    clearSent();
+    var fakeSel = { classList: { contains: function (c) { return c === "pol-sel"; } },
+                    getAttribute: function () { return "idweb"; }, value: "read" };
+    get("pol-list").fire("change", { target: fakeSel });
+    polSave = sent.filter(function (m) { return m.cmd === "set_container_policy"; }).pop();
+    check("a dropdown change saves that one decision",
+          polSave && polSave.policy.decisions.idweb === "read", polSave);
+
     console.log("\nSUMMARY: " + passed + " passed, " + failed + " failed");
     process.exit(0);
 }, 400);

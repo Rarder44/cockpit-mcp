@@ -102,6 +102,28 @@ New control commands: `add_connection` gains the lists, new `update_connection`.
 9. [x] docs: README, 02-STRUCTURE, 05-RUN-AND-TEST
 10. [ ] commit+push, operator updates, live verify
 
+## Follow-up (same session, operator request): the policy UI in the settings panel
+The operator re-described the UI: the tier dropdown becomes "filesystem" (labels read-only /
+read-write (was admin) / user, values unchanged); the Docker/Podman checkbox stays independent,
+unchecked = exactly today's behaviour; CHECKED = a section appears below with two boxes:
+- General: the create flag ("create containers, pull images"). Removal is NOT a separate switch:
+  it counts as read-write on the container itself, chosen per container below.
+- Containers: the live list from the daemons, grouped by compose project (project name on top,
+  container names below), one dropdown per container (hidden / read / read-write), and an
+  "apply to all" dropdown at the top.
+
+Backend: the policy is system-wide, stored in the settings table ("container_policy":
+{"create": bool, "decisions": {full_id: hidden|read|rw}}). The SHARED proxies get a
+ContainerFilter built from it (apply_policy): hidden ids win over everything (404, dropped from
+the list rewrite), "rw" ids go to the write list, the create flag gates create/pull. Unmarked
+containers keep the old behaviour (visible, read-only). Per-connection proxies (issue 52 lists)
+carry their own filters and are untouched. New control commands: container_list, container_policy,
+set_container_policy (sanitised: only known decision values). ContainerFilter gained a `hidden`
+set; _entries() now accepts a list as well as a comma-separated string (apply_policy builds one).
+
+Open question for the operator: "user must be access exclusively to everything that is the whole
+file system" - the user tier's behaviour was NOT changed (own home only); only the labels moved.
+
 ## Notes and risks
 - The docker CLI resolves names client-side through `containers/json`, so with a read filter a
   name lookup of a hidden container naturally fails - the filter covers both ids and names

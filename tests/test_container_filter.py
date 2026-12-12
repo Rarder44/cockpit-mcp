@@ -272,6 +272,32 @@ check("the pre-existing unlisted container is still 404", b"404" in r, r[:120])
 np_.close()
 CONTAINERS.pop()
 
+# ===== the system policy (issue 52 UI): hidden / read-write per container =====
+print("=== the system policy: hidden disappears, rw is writable")
+hfilter = docker_ro_proxy.ContainerFilter("docker", fake_sock, "", [WEB_ID], False,
+                                          docker_ro_proxy.ALLOWED_PATH, hidden=[DB_ID])
+hp = docker_ro_proxy.Proxy(os.path.join(tmp, "docker-ro-policy.sock"), target=fake_sock,
+                           name="docker-policy", filt=hfilter)
+r = talk(hp.path, REQ("GET", f"/v1.41/containers/{DB_ID}/logs"))
+check("a hidden container 404s on reads", b"404" in r, r[:120])
+r = talk(hp.path, REQ("POST", f"/v1.41/containers/{DB_ID}/stop"))
+check("and on writes", b"404" in r, r[:120])
+r = talk(hp.path, REQ("GET", "/v1.51/containers/json?all=1"))
+items = json.loads(body_of(r))
+check("the list rewrite drops the hidden one and keeps the rest",
+      [i["Id"] for i in items] == [WEB_ID], body_of(r)[:200])
+r = talk(hp.path, REQ("POST", f"/v1.41/containers/{WEB_ID}/restart"))
+check("an rw container is operable", b"200" in r, r[:120])
+hp.close()
+
+print("=== list_containers reads the daemons straight")
+out = docker_ro_proxy.list_containers(docker_sock=fake_sock,
+                                      podman_sock=os.path.join(tmp, "nope.sock"))
+check("the fake's containers come back with names and projects",
+      len(out["docker"]) == len(CONTAINERS) and out["docker"][0]["names"] == ["web-app"]
+      and out["docker"][0]["project"] == "stack", out)
+check("a missing podman socket is an empty list, not an error", out["podman"] == [], out)
+
 # ===== the per-connection factory =====
 print("=== sock_for: per-connection sockets, cache and invalidation")
 cfg = {"socket_path": os.path.join(tmp, "run", "cockpit-mcp", "control.sock")}

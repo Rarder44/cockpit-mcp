@@ -35,6 +35,8 @@ var UPDATE_CACHE = "/tmp/cockpit-mcp-update-latest.sh";
 var UPDATE_CHECK_TIMEOUT = 15000;  // ms: oltre questo il check e' "appeso", non attende per sempre
 var calls = [];          // newest first
 var conns = [];          // the registered MCP clients (issue 52), never their tokens
+var pol = { create: false, decisions: {} };   // the system container policy (issue 52 UI)
+var contList = { docker: [], podman: [] };    // what the daemons run, for the policy dropdowns
 var pending = {};        // id -> call, the ones waiting for a human
 var reasonFor = {};      // id -> the text typed in the reason box
 var detailData = {};     // id -> the full call (output included), fetched on first expand
@@ -360,6 +362,12 @@ function onLine(text) {
             var docker = !!msg.expose_container_sockets;
             $("set-docker").checked = docker;
             $("docker-warn").hidden = !docker;
+            // issue 52 UI: the policy section lives under the switch; it needs the live list
+            $("docker-section").hidden = !docker;
+            if (docker) {
+                send({ cmd: "container_policy" });
+                send({ cmd: "container_list" });
+            }
             // l'indirizzo MCP (issue 25, fix issue 33): accanto al token, copiabile nell'LLM client.
             // Il daemon non conosce l'host con cui il browser ha raggiunto Cockpit: qualunque
             // host parta (0.0.0.0, [::], 127.0.0.1…) viene sostituito con l'host della pagina;
@@ -372,6 +380,15 @@ function onLine(text) {
         else if (msg.kind === "token") { $("token-input").value = msg.token; }
         // issue 52: the client list; and the one-time token of a freshly added client
         else if (msg.connections) { conns = msg.connections; renderConns(); }
+        // issue 52 UI: the system container policy and the live container list
+        else if (msg.kind === "container_policy") {
+            pol = msg.policy || { create: false, decisions: {} };
+            renderPol();
+        }
+        else if (msg.kind === "container_list") {
+            contList = msg.containers || { docker: [], podman: [] };
+            renderPol();
+        }
         else if (msg.token && msg.ok) {
             $("conns-note").textContent = "Token for \"" + (msg.name || "") + "\": " + msg.token
                 + " \u2014 shown once, never stored again";
@@ -526,6 +543,43 @@ function renderConns() {
     $("conns-list").innerHTML = html;
 }
 
+// ===== the system container policy (issue 52 UI) =====
+// The live containers, grouped by compose project, one dropdown each (hidden / read /
+// read-write), plus an "apply to all" shortcut. A decision is saved the moment it changes;
+// unmarked containers default to "read", which is what the switch alone gave before.
+function renderPol() {
+    $("pol-create").checked = !!pol.create;
+    var groups = {};
+    ["docker", "podman"].forEach(function (api) {
+        (contList[api] || []).forEach(function (c) {
+            var g = c.project || "";
+            (groups[g] = groups[g] || []).push(c);
+        });
+    });
+    var html = "";
+    Object.keys(groups).sort().forEach(function (g) {
+        if (g) html += '<div class="pol-group">' + esc(g) + "</div>";
+        groups[g].forEach(function (c) {
+            var val = pol.decisions[c.id] || "read";
+            html += '<div class="pol-row"><span class="pol-name" title="' + esc(c.id) + '">'
+                 +  esc((c.names && c.names[0]) || c.id.slice(0, 12)) + "</span>"
+                 +  '<select class="pol-sel" data-cid="' + esc(c.id) + '">'
+                 +  ["hidden", "read", "rw"].map(function (v) {
+                        return '<option value="' + v + '"' + (v === val ? " selected" : "") + '>'
+                             + (v === "rw" ? "read-write" : v) + "</option>";
+                    }).join("")
+                 +  "</select></div>";
+        });
+    });
+    if (!html) html = '<p class="empty">No containers found (is Docker or Podman running?).</p>';
+    $("pol-list").innerHTML = html;
+}
+
+function savePol() {
+    send({ cmd: "set_container_policy",
+           policy: { create: !!pol.create, decisions: pol.decisions } });
+}
+
 // The clipboard, with the button itself as feedback. Cockpit serves https, so the async API works.
 function copyText(text, btn) {
     var old = btn.textContent;
@@ -640,7 +694,37 @@ function attachEvents() {
     // The Docker/Podman switch (issue 27): show/hide the danger line at once, then persist.
     $("set-docker").addEventListener("change", function () {
         $("docker-warn").hidden = !$("set-docker").checked;
+        $("docker-section").hidden = !$("set-docker").checked;
+        // issue 52 UI: the policy needs the live list and the saved decisions
+        if ($("set-docker").checked) {
+            send({ cmd: "container_policy" });
+            send({ cmd: "container_list" });
+        }
         sendSettings();
+    });
+
+    // issue 52 UI: the policy. Every change is saved at once; "apply to all" sets every
+    // listed container to the chosen value, then resets the shortcut dropdown.
+    $("pol-create").addEventListener("change", function () {
+        pol.create = $("pol-create").checked;
+        savePol();
+    });
+    $("pol-list").addEventListener("change", function (e) {
+        var sel = e.target;
+        if (sel && sel.classList && sel.classList.contains("pol-sel")) {
+            pol.decisions[sel.getAttribute("data-cid")] = sel.value;
+            savePol();
+        }
+    });
+    $("pol-all").addEventListener("change", function () {
+        var v = $("pol-all").value;
+        if (!v) return;
+        ["docker", "podman"].forEach(function (api) {
+            (contList[api] || []).forEach(function (c) { pol.decisions[c.id] = v; });
+        });
+        renderPol();
+        savePol();
+        $("pol-all").value = "";
     });
 
     $("approval-list").addEventListener("input", function (e) {

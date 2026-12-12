@@ -71,8 +71,13 @@ MAX_BUFFERED_BYTES = 4 * 1024 * 1024   # the buffered answers (containers/json, 
 
 
 def _entries(text):
-    """A comma-separated list entry by entry, cleaned. "/name" and "name" are the same thing."""
-    return [e.strip().lstrip("/") for e in (text or "").split(",") if e.strip()]
+    """A list entry by entry, cleaned. Accepts a comma-separated string (the page's text inputs)
+    or an actual list (apply_policy builds one). "/name" and "name" are the same thing."""
+    if isinstance(text, (list, tuple)):
+        parts = [str(e) for e in text]
+    else:
+        parts = (text or "").split(",")
+    return [e.strip().lstrip("/") for e in parts if e.strip()]
 
 
 class ContainerFilter:
@@ -83,7 +88,7 @@ class ContainerFilter:
     of containers comes from the real daemon's containers/json?all=1, cached MAP_TTL seconds.
     """
 
-    def __init__(self, api, target, read_list, write_list, can_create, allowed):
+    def __init__(self, api, target, read_list, write_list, can_create, allowed, hidden=None):
         self.api = api
         self.target = target
         self.allowed = allowed     # the API's read allowlist: reads stay inside it, even filtered
@@ -91,6 +96,9 @@ class ContainerFilter:
         self.read = _entries(read_list)
         self.write = _entries(write_list)
         self.can_create = bool(can_create)
+        # issue 52 UI: full container ids the operator marked HIDDEN on the page. They win over
+        # everything: not visible, not writable, gone from the containers/json rewrite.
+        self.hidden = set(hidden or ())
         self._map = None
         self._map_at = 0.0
         # issue 52 follow-up: the containers that already existed the first time the filter looked.
@@ -152,12 +160,12 @@ class ContainerFilter:
         return None
 
     def _status(self, cid):
-        """How the filter sees one container id: ("listed"|"new"|"unknown", resolution).
+        """How the filter sees one container id: ("listed"|"new"|"hidden"|"unknown", resolution).
 
         "new" is the issue-52 follow-up: a container the map has never shown, or one that
         appeared after the baseline (the model created it) gets full access by default - the real
-        daemon stays the authority on what exists. "unknown" means the map is unreachable and the
-        caller must fail closed.
+        daemon stays the authority on what exists. "hidden" is the page's decision and wins over
+        everything. "unknown" means the map is unreachable and the caller must fail closed.
         """
         m = self.container_map()
         if m is None:
@@ -166,6 +174,8 @@ class ContainerFilter:
         if r is None:
             return "new", None
         full_id = r[0]
+        if full_id in self.hidden:
+            return "hidden", r
         if self._baseline is not None and full_id not in self._baseline:
             return "new", r
         return "listed", r
@@ -173,11 +183,13 @@ class ContainerFilter:
     def read_ok(self, cid):
         if cid in self.created_ids:
             return True
-        if not self.read:
-            return True   # no read filter: everything is visible (write-only connections)
         state, r = self._status(cid)
+        if state == "hidden":
+            return False
         if state == "new":
             return True   # appeared after the filter started: full access by default
+        if not self.read:
+            return True   # no read filter: everything is visible (write-only connections)
         if state == "unknown":
             return False  # the map is unreachable: fail closed, as before
         full_id, names, projects = r
@@ -189,6 +201,8 @@ class ContainerFilter:
         if cid in self.created_ids:
             return True
         state, r = self._status(cid)
+        if state == "hidden":
+            return False
         if state == "new":
             return True   # appeared after the filter started: full access by default
         if state == "unknown":
@@ -203,7 +217,7 @@ class ContainerFilter:
         after the baseline (created by the model: full access, so they must be visible). None
         when the body is not the expected JSON array: the caller answers 502 rather than leaking
         the raw list."""
-        if not self.read:
+        if not self.read and not self.hidden:
             return body
         self.container_map()   # establish/refresh the baseline before deciding what is "new"
         try:
@@ -215,10 +229,13 @@ class ContainerFilter:
         kept = []
         for it in items:
             fid = it.get("Id", "")
+            if fid in self.hidden:
+                continue
             names = [n.lstrip("/") for n in it.get("Names") or []]
             projects = [v for k, v in (it.get("Labels") or {}).items() if k == self.label]
             is_new = self._baseline is not None and fid not in self._baseline
-            if is_new or self._match(self.read, fid, names, projects):
+            # no read list = the policy only hides: everything that is not hidden stays visible
+            if is_new or not self.read or self._match(self.read, fid, names, projects):
                 kept.append(it)
         return json.dumps(kept).encode()
 
@@ -500,6 +517,7 @@ def _raw_get(target, path):
 def serve(cfg):
     """Start the docker proxy next to the control socket. Returns the Proxy, or raises OSError."""
     p = Proxy(sock_path(cfg), TARGET_SOCK)
+    _SHARED["docker"] = p
     print(f"[docker-ro] listening on {p.path} -> {TARGET_SOCK}")
     return p
 
@@ -512,6 +530,7 @@ def serve_podman(cfg):
         print("[podman-ro] no podman service socket; not started (the sandbox will mask)")
         return None
     p = Proxy(podman_sock_path(cfg), PODMAN_SOCK, allowed=PODMAN_ALLOWED_PATH, name="podman")
+    _SHARED["podman"] = p
     print(f"[podman-ro] listening on {p.path} -> {PODMAN_SOCK}")
     return p
 
@@ -592,3 +611,46 @@ def close_for_connection(conn_id):
     with _PER_LOCK:
         for key in [k for k in _PER_CONN if k[1] == conn_id]:
             _PER_CONN.pop(key).close()
+
+
+# ===== issue 52 UI: the system-wide container policy =====
+
+_SHARED = {}          # api -> the shared Proxy, set by serve()/serve_podman()
+
+
+def apply_policy(policy):
+    """(Re)build the filter of the SHARED proxies from the system container policy: the page's
+    Docker section, per-container hidden/read/read-write decisions + the create flag. The
+    decisions are keyed by full container id; "rw" entries go to the write list as ids, which
+    _match() accepts. Connections with their own lists (issue 52) are unaffected: their proxies
+    carry their own filter."""
+    decisions = (policy or {}).get("decisions") or {}
+    hidden = [cid for cid, d in decisions.items() if d == "hidden"]
+    write = [cid for cid, d in decisions.items() if d == "rw"]
+    create = bool((policy or {}).get("create"))
+    for api, p in list(_SHARED.items()):
+        target = PODMAN_SOCK if api == "podman" else TARGET_SOCK
+        allowed = PODMAN_ALLOWED_PATH if api == "podman" else ALLOWED_PATH
+        p.filter = ContainerFilter(api, target, "", write, create, allowed, hidden=hidden)
+
+
+def list_containers(docker_sock=TARGET_SOCK, podman_sock=PODMAN_SOCK):
+    """What the daemons run right now, for the page's container list: {api: [{id, names,
+    project}]}. Straight to the real sockets (the daemon is root); a missing socket or an
+    unparseable answer is an empty list for that api, not an error."""
+    out = {}
+    for api, sock, list_path in (("docker", docker_sock, "/v1.24/containers/json?all=1"),
+                                 ("podman", podman_sock, "/v4.0/libpod/containers/json?all=1")):
+        items = []
+        if os.path.exists(sock):
+            try:
+                for it in json.loads(_raw_get(sock, list_path) or b"") or []:
+                    items.append({
+                        "id": it.get("Id", ""),
+                        "names": [n.lstrip("/") for n in it.get("Names") or []],
+                        "project": (it.get("Labels") or {}).get(COMPOSE_LABEL[api], ""),
+                    })
+            except Exception:
+                items = []
+        out[api] = items
+    return out

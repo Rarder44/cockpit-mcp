@@ -20,6 +20,9 @@ uses for podman.socket) and speaks one JSON object per line: a request in, a res
      "read_list": "web,db", "write_list": "web", "can_create": false}
     {"cmd": "update_connection", "id": 3, "read_list": "...", "write_list": "...", "can_create": true}
     {"cmd": "revoke_connection", "id": 3}
+    {"cmd": "container_list"}                      what the daemons run, for the Docker section
+    {"cmd": "container_policy"} / {"cmd": "set_container_policy", "policy": {...}}
+                                                   the system-wide per-container policy
 
 `watch` exists so the page does not poll: the daemon pushes "pending", "resolved" (decision made)
 and "done" (the row is final, carries its exit code) events as they happen. cockpit issue #12580
@@ -172,6 +175,28 @@ def handle_line(line, ctx, conn=None):
         if cmd == "revoke_connection":
             ok = db.revoke_connection(ctx["con"], int(req.get("id", 0)))
             return json.dumps({"ok": ok})
+
+        # ===== the system container policy (issue 52 UI): the page's Docker section =====
+        if cmd == "container_list":
+            # what the daemons run right now, for the per-container dropdowns
+            return json.dumps({"ok": True, "kind": "container_list",
+                               "containers": docker_ro_proxy.list_containers()})
+        if cmd == "container_policy":
+            try:
+                pol = json.loads(db.get_setting(ctx["con"], "container_policy") or "{}")
+            except Exception:
+                pol = {}
+            return json.dumps({"ok": True, "kind": "container_policy", "policy": pol})
+        if cmd == "set_container_policy":
+            pol = req.get("policy") or {}
+            decisions = {str(k): v for k, v in (pol.get("decisions") or {}).items()
+                         if v in ("hidden", "read", "rw")}
+            clean = {"create": bool(pol.get("create")), "decisions": decisions}
+            db.set_setting(ctx["con"], "container_policy", json.dumps(clean))
+            # the shared proxies pick the policy up immediately; per-connection proxies keep
+            # their own filters (issue 52 lists) and are untouched
+            docker_ro_proxy.apply_policy(clean)
+            return json.dumps({"ok": True, "kind": "container_policy", "policy": clean})
 
         if cmd == "watch":
             if conn is None:
