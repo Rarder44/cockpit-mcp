@@ -33,6 +33,7 @@ def check(name, cond, detail=""):
 
 # ===== fake dockerd =====
 received = []          # (method, path) per request the fake actually saw
+received_raw = []      # the whole first recv() per request: headers + whatever body came with
 
 
 def fake_dockerd(sock_path):
@@ -54,6 +55,7 @@ def fake_dockerd(sock_path):
             line = data.split(b"\r\n")[0].decode()
             parts = line.split()
             received.append((parts[0], parts[1]))
+            received_raw.append(data)
             # a streaming-ish answer: chunked, then close
             body = b"hello-from-fake-dockerd"
             resp = (b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
@@ -149,6 +151,58 @@ r = talk(proxyp, REQ("GET", "/containers/json"))
 check("a data path still requires the version prefix", b"403" in r, r[:120])
 
 proxy.close()
+
+# ===== the write body (issue 52 follow-up): create-on lets POST through, and the body MUST
+# reach the daemon - a headers-only relay made dockerd wait forever (measured: docker run
+# hung until the 30s timeout). These run against a FILTERED proxy: can_create on and off.
+print("=== a write's declared body is forwarded to the daemon")
+import json as _json
+
+fake_w = os.path.join(tmp, "docker-w.sock")
+proxyp_w = os.path.join(tmp, "docker-ro-w.sock")
+fake_dockerd(fake_w)
+filt_on = docker_ro_proxy.ContainerFilter("docker", fake_w, [], [], True,
+                                          docker_ro_proxy.ALLOWED_PATH)
+proxy_w = docker_ro_proxy.Proxy(proxyp_w, target=fake_w, filt=filt_on)
+
+create_body = _json.dumps({"Image": "alpine", "Cmd": ["sleep", "300"]}).encode()
+create_req = (b"POST /v1.51/containers/create?name=probe HTTP/1.1\r\nHost: docker\r\n"
+              b"Content-Type: application/json\r\n"
+              b"Content-Length: " + str(len(create_body)).encode() + b"\r\n\r\n" + create_body)
+received.clear(); received_raw.clear()
+r = talk(proxyp_w, create_req)
+check("the create request answers", b"200" in r, r[:120])
+check("the fake saw the create POST", received == [("POST", "/v1.51/containers/create?name=probe")], received)
+check("the JSON body reached the daemon intact", create_body in received_raw[-1], received_raw[-1][-80:])
+
+# smuggling with a body: only the DECLARED bytes go through, the pipelined tail stays unread
+body2 = b"abcde"
+smuggle_req = (b"POST /v1.51/containers/create HTTP/1.1\r\nHost: docker\r\n"
+               b"Content-Length: 5\r\n\r\n" + body2 + b"GET /v1.51/smuggled HTTP/1.1\r\n\r\n")
+received.clear(); received_raw.clear()
+r = talk(proxyp_w, smuggle_req)
+check("the declared 5-byte body reached the daemon", received_raw[-1].endswith(body2), received_raw[-1][-40:])
+check("the pipelined tail beyond Content-Length was NOT forwarded",
+      b"smuggled" not in received_raw[-1], received_raw[-1])
+
+# a bodyless write (pull) still relays headers-only - the start path needs the container map,
+# which this generic fake cannot answer (it would fail closed, correctly)
+received.clear(); received_raw.clear()
+r = talk(proxyp_w, REQ("POST", "/v1.51/images/create?tag=latest"))
+check("a bodyless POST relays", b"200" in r, r[:120])
+check("a bodyless POST forwards headers only", b"\r\n\r\n" == received_raw[-1][-4:], received_raw[-1][-10:])
+proxy_w.close()
+
+print("=== create-off: the body never reaches the daemon")
+filt_off = docker_ro_proxy.ContainerFilter("docker", fake_w, [], [], False,
+                                           docker_ro_proxy.ALLOWED_PATH)
+proxyp_off = os.path.join(tmp, "docker-ro-off.sock")
+proxy_off = docker_ro_proxy.Proxy(proxyp_off, target=fake_w, filt=filt_off)
+received.clear(); received_raw.clear()
+r = talk(proxyp_off, create_req)
+check("create-off refuses with 403", b"403" in r, r[:120])
+check("create-off: the fake received nothing", received == [], received)
+proxy_off.close()
 
 # ===== the podman relay (issue 48): same Proxy class, podman allowlist =====
 print("=== podman proxy: same rules, podman paths")

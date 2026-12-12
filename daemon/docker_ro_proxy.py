@@ -381,11 +381,41 @@ class Proxy:
                 return
             _, buf_kind = decision
 
+        # ===== the request body (writes carry one; a GET never does) =====
+        # This relay was built read-only and forwarded headers ONLY - correct until create-on let
+        # POST /containers/create through: dockerd then waits for the JSON body that never
+        # arrives and both sides hang (measured: docker run timed out at the 30s command limit).
+        # Now the DECLARED body is read and forwarded - exactly Content-Length bytes. Anything
+        # pipelined beyond that length stays unread, so the anti-smuggling rule below is
+        # unchanged. Only Content-Length is handled: that is what the docker CLI sends.
+        cl = 0
+        for ln in lines[1:]:
+            k, _, v = ln.partition(":")
+            if k.strip().lower() == "content-length":
+                try:
+                    cl = int(v.strip())
+                except ValueError:
+                    cl = 0
+                break
+        if cl > MAX_REQUEST_BYTES:
+            conn.sendall(_reply(400, "request too large"))
+            return
+        body = b""
+        if cl > 0:
+            body = rest[:cl]
+            while len(body) < cl:
+                chunk = conn.recv(65536)
+                if not chunk:
+                    break           # the client hung up mid-body: forward what arrived
+                body += chunk
+            body = body[:cl]
+
         # ===== forward, then never read from the client again =====
         # Connection: close is rewritten in, so the real daemon does not keep the connection.
-        # Only the bytes parsed up to the blank line are forwarded; anything pipelined after it
-        # (the smuggling attempt) stays unread in the socket buffer and is never relayed.
-        out = _rewrite_connection_close(lines) + b"\r\n\r\n"
+        # A bodyless request forwards headers only: anything pipelined after the blank line (the
+        # smuggling attempt) stays unread in the socket buffer and is never relayed. A request
+        # WITH a declared body forwards exactly that body - nothing more.
+        out = _rewrite_connection_close(lines) + b"\r\n\r\n" + body
         up = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
             up.connect(self.target)
