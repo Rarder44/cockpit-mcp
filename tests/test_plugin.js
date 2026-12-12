@@ -331,6 +331,11 @@ console.log("=== a dead daemon is reported, and offers to fix it");
           add && add.name === "bot2" && add.tier === "user" && add.mode === "approval", add);
 
     console.log("=== the Docker policy section (issue 52 UI)");
+    // an empty lookup must show the daemon's reason, not just "nothing found"
+    fire("message", JSON.stringify({ ok: true, kind: "container_list", containers: {
+        docker: [], podman: [], errors: { docker: "no socket at /run/docker.sock" } } }));
+    check("an empty lookup shows the daemon's reason",
+          /no socket at/.test(get("pol-list").innerHTML), get("pol-list").innerHTML);
     fire("message", JSON.stringify({ ok: true, kind: "container_list", containers: {
         docker: [ { id: "idweb", names: ["web"], project: "stack" },
                   { id: "iddb", names: ["db"], project: "" } ],

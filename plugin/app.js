@@ -571,7 +571,14 @@ function renderPol() {
                  +  "</select></div>";
         });
     });
-    if (!html) html = '<p class="empty">No containers found (is Docker or Podman running?).</p>';
+    if (!html) {
+        // show WHY the lookup came up empty when the daemon said so (issue 52 UI)
+        var errs = ["docker", "podman"].map(function (a) {
+            var e = (contList.errors || {})[a];
+            return e ? a + ": " + e : "";
+        }).filter(Boolean).join(" — ");
+        html = '<p class="empty">' + esc(errs || "No containers found (is Docker or Podman running?).") + "</p>";
+    }
     $("pol-list").innerHTML = html;
 }
 

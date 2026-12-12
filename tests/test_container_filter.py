@@ -297,6 +297,8 @@ check("the fake's containers come back with names and projects",
       len(out["docker"]) == len(CONTAINERS) and out["docker"][0]["names"] == ["web-app"]
       and out["docker"][0]["project"] == "stack", out)
 check("a missing podman socket is an empty list, not an error", out["podman"] == [], out)
+check("the errors dict explains the empty api",
+      "no socket" in out["errors"].get("podman", "") and not out["errors"].get("docker"), out)
 
 # ===== the per-connection factory =====
 print("=== sock_for: per-connection sockets, cache and invalidation")

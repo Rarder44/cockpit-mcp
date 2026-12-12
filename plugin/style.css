@@ -305,6 +305,9 @@ details.card summary h2 { font-size: .95rem; margin: 0; }
 /* ===== the Docker policy section (issue 52 UI) ===== */
 
 .docker-section { margin-top: .6rem; border-top: 1px solid var(--line); }
+/* the .set labels stack (column) in the side menu; in the policy section the checkbox/select
+   must sit NEXT TO the text, like the Docker switch above */
+.docker-section .set { flex-direction: row; align-items: center; }
 .pol-box { padding: .5rem .8rem; border-bottom: 1px solid var(--line); }
 .pol-box:last-child { border-bottom: 0; }
 .pol-title { font-size: .8rem; font-weight: 600; display: flex; justify-content: space-between;

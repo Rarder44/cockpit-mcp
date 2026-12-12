@@ -636,21 +636,32 @@ def apply_policy(policy):
 
 def list_containers(docker_sock=TARGET_SOCK, podman_sock=PODMAN_SOCK):
     """What the daemons run right now, for the page's container list: {api: [{id, names,
-    project}]}. Straight to the real sockets (the daemon is root); a missing socket or an
-    unparseable answer is an empty list for that api, not an error."""
+    project}]} plus an "errors" dict: WHY an api came back empty (no socket, unreachable,
+    unparseable answer). The page shows that reason instead of a generic "nothing found", and
+    the daemon log carries it too."""
     out = {}
+    errors = {}
     for api, sock, list_path in (("docker", docker_sock, "/v1.24/containers/json?all=1"),
                                  ("podman", podman_sock, "/v4.0/libpod/containers/json?all=1")):
         items = []
-        if os.path.exists(sock):
-            try:
-                for it in json.loads(_raw_get(sock, list_path) or b"") or []:
-                    items.append({
-                        "id": it.get("Id", ""),
-                        "names": [n.lstrip("/") for n in it.get("Names") or []],
-                        "project": (it.get("Labels") or {}).get(COMPOSE_LABEL[api], ""),
-                    })
-            except Exception:
-                items = []
+        if not os.path.exists(sock):
+            errors[api] = f"no socket at {sock}"
+        else:
+            body = _raw_get(sock, list_path)
+            if body is None:
+                errors[api] = f"cannot query {sock}"
+            else:
+                try:
+                    for it in json.loads(body) or []:
+                        items.append({
+                            "id": it.get("Id", ""),
+                            "names": [n.lstrip("/") for n in it.get("Names") or []],
+                            "project": (it.get("Labels") or {}).get(COMPOSE_LABEL[api], ""),
+                        })
+                except Exception:
+                    errors[api] = f"unparseable answer from {sock}"
         out[api] = items
+    if errors:
+        print(f"[docker-ro] container_list: {errors}", file=sys.stderr)
+    out["errors"] = errors
     return out
