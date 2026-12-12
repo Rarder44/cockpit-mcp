@@ -23,3 +23,7 @@ could cause problems.
 plugin 74 (5 new: arm-on-toggle, tick asks for the list, unchanged-no-re-render, changed-
 re-render, stop-on-switch-off). The old "does not poll" check stays but is rescoped: its 400ms
 window is shorter than the 3s cycle; the poll itself is now tested explicitly with fake timers.
+## Closed
+Complete since its round (plugin 74/74, both guards built). The 3s poll was live-confirmed in the
+Compose round: the two new containers appeared on the page without a manual refresh. The file was
+left in issues/ by oversight; moving to completed.

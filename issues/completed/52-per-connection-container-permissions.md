@@ -172,3 +172,8 @@ the map never showed at all is forwarded too - the real daemon stays the authori
 exists (a typo'd name just gets its own 404). Unreachable map = fail closed, as before.
 Limitation noted: the baseline is re-captured on daemon restart, so a container created before
 a restart counts as existing (not in any list -> protected). test_container_filter: 36 checks.
+## Closed
+The "live verification pending" note above predates rounds 53-57. The per-connection filter
+(read/write lists, create flag, hidden set) was exercised live repeatedly since: the operator's
+create / read / hidden / exec decision tests (issues 54, 56, 57) all ran on updated daemons and
+held. Core built + tested (filter suite, now 65 checks). Moving to completed.
