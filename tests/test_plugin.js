@@ -324,13 +324,30 @@ console.log("=== a dead daemon is reported, and offers to fix it");
     check("the containers render, grouped by project",
           /stack/.test(get("pol-list").innerHTML) && /web/.test(get("pol-list").innerHTML)
           && /db/.test(get("pol-list").innerHTML), get("pol-list").innerHTML);
-    // a name too long for the fixed box scrolls as a marquee instead of truncating
-    check("the long name gets the scrolling marquee, twice over",
-          /pol-name scroll/.test(get("pol-list").innerHTML)
-          && (get("pol-list").innerHTML.match(/a-very-long-compose-service-name-01/g) || []).length === 3,
-          get("pol-list").innerHTML);   // 3 = the title plus the two copies of the track
-    check("the short names stay plain", /<span class="pol-name" title="web">/.test(get("pol-list").innerHTML),
+    check("every name renders plain first; the marquee is a measured pass",
+          /<span class="pol-name" title="web">/.test(get("pol-list").innerHTML),
           get("pol-list").innerHTML);
+
+    // the marquee is decided on real pixels after rendering (the stub has no layout, so the
+    // function is fed fake elements: one overflowing, one that fits)
+    var fakeLong = { scrollWidth: 400, clientWidth: 100,
+                     textContent: "a-very-long-compose-service-name-01", classes: [],
+                     classList: { add: function (c) { fakeLong.classes.push(c); },
+                                  remove: function () {} },
+                     innerHTML: "", title: "" };
+    var fakeShort = { scrollWidth: 30, clientWidth: 100, textContent: "web", classes: [],
+                      classList: { add: function () {}, remove: function () {} },
+                      innerHTML: "", title: "" };
+    get("pol-list").querySelectorAll = function (sel) {
+        return sel === ".pol-name" ? [fakeLong, fakeShort] : [];
+    };
+    sandbox.polMarquee();
+    check("an overflowing name becomes a marquee with two copies",
+          fakeLong.classes.indexOf("scroll") >= 0
+          && (fakeLong.innerHTML.match(/a-very-long-compose-service-name-01/g) || []).length === 2,
+          fakeLong.innerHTML);
+    check("a name that fits is left alone",
+          fakeShort.innerHTML === "" && fakeShort.classes.length === 0);
     check("the create checkbox reflects the policy", get("pol-create").checked === true);
     check("the saved decision shows as selected",
           /value="rw" selected/.test(get("pol-list").innerHTML), get("pol-list").innerHTML);

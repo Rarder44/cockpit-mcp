@@ -306,13 +306,14 @@ details.card summary h2 { font-size: .95rem; margin: 0; }
                       display: flex; gap: .3rem; align-items: center; }
 .pol-box .hint { padding: 0; }
 .pol-list { max-height: 14rem; overflow: auto; margin-top: .3rem; }
+/* the name gets a fixed share of the row, the dropdown the rest (62/38: the operator asked
+   for the combo box ~30px wider than the first 75/25 split). A name too long for its box is
+   not truncated: app.js measures it after rendering and, when it overflows, turns it into a
+   marquee (two copies of the text, shifted by half, so the loop is seamless). */
 .pol-row { display: flex; align-items: center; gap: .4rem; padding: .15rem 0; }
 .pol-group { font-size: .72rem; font-weight: 600; color: var(--ink-soft);
              border-top: 1px dashed var(--line); margin-top: .3rem; padding-top: .25rem; }
-/* the name gets a fixed 3/4 of the row; the dropdown the remaining 1/4. A name too long for
-   its box is not truncated: it scrolls as a marquee (two copies of the text, shifted by half,
-   so the loop is seamless) - the class is applied by app.js when the name is long. */
-.pol-name { flex: 0 1 75%; min-width: 0; font-family: var(--mono); font-size: .78rem;
+.pol-name { flex: 0 1 62%; min-width: 0; font-family: var(--mono); font-size: .78rem;
             overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .pol-name.scroll { text-overflow: clip; }
 .pol-name .track { display: inline-block; white-space: nowrap; will-change: transform; }
@@ -320,5 +321,5 @@ details.card summary h2 { font-size: .95rem; margin: 0; }
     animation-name: pol-marquee; animation-timing-function: linear; animation-iteration-count: infinite;
 }
 @keyframes pol-marquee { from { transform: translateX(0); } to { transform: translateX(-50%); } }
-.pol-sel { flex: 0 0 25%; min-width: 0; box-sizing: border-box; width: 100%;
-           font-size: .72rem; padding: .1rem .15rem; }
+.pol-sel { flex: 0 0 38%; min-width: 0; box-sizing: border-box; width: 100%;
+           font-size: .74rem; padding: .12rem .2rem; }

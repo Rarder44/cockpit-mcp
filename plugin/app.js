@@ -576,19 +576,10 @@ function renderPol() {
         groups[g].forEach(function (c) {
             var val = pol.decisions[c.id] || "read";
             var nm = (c.names && c.names[0]) || c.id.slice(0, 12);
-            var nameCell;
-            if (nm.length > 24) {
-                // too long for the 3/4 box: a seamless marquee instead of an ellipsis. The
-                // text is rendered twice and shifted by half, so the loop never shows a seam;
-                // the duration scales with the length so the speed feels the same.
-                var dur = Math.max(6, Math.round(nm.length * 0.3));
-                nameCell = '<span class="pol-name scroll" title="' + esc(nm) + '">'
-                    + '<span class="track" style="animation-duration:' + dur + 's">'
-                    + esc(nm) + "&nbsp;&nbsp;&nbsp;" + esc(nm) + "&nbsp;&nbsp;&nbsp;</span></span>";
-            } else {
-                nameCell = '<span class="pol-name" title="' + esc(nm) + '">' + esc(nm) + "</span>";
-            }
-            html += '<div class="pol-row">' + nameCell
+            // plain for now: polMarquee() below measures and turns the overflowing ones into
+            // marquees, so the decision is made on real pixels, not a character guess
+            html += '<div class="pol-row"><span class="pol-name" title="' + esc(nm) + '">'
+                 +  esc(nm) + "</span>"
                  +  '<select class="pol-sel" data-cid="' + esc(c.id) + '">'
                  +  ["hidden", "read", "rw"].map(function (v) {
                         return '<option value="' + v + '"' + (v === val ? " selected" : "") + '>'
@@ -606,6 +597,26 @@ function renderPol() {
         html = '<p class="empty">' + esc(errs || "No containers found (is Docker or Podman running?).") + "</p>";
     }
     $("pol-list").innerHTML = html;
+    polMarquee();
+}
+
+// The names that do not fit their box become marquees: measure AFTER rendering (reading
+// scrollWidth forces the layout), and wrap the overflowing ones in a track holding two copies
+// of the text — shifted by half, the loop is seamless. The duration scales with the length so
+// the speed feels the same on every name. A name that fits keeps its ellipsis.
+function polMarquee() {
+    var list = $("pol-list");
+    if (!list || typeof list.querySelectorAll !== "function") return;   // the node test stub
+    var names = list.querySelectorAll(".pol-name");
+    for (var i = 0; i < names.length; i++) {
+        var el = names[i];
+        if (el.scrollWidth <= el.clientWidth + 1) continue;   // fits: nothing to do
+        var nm = el.textContent;
+        var dur = Math.max(6, Math.round(nm.length * 0.3));
+        el.classList.add("scroll");
+        el.innerHTML = '<span class="track" style="animation-duration:' + dur + 's">'
+                     + esc(nm) + "&nbsp;&nbsp;&nbsp;" + esc(nm) + "&nbsp;&nbsp;&nbsp;</span>";
+    }
 }
 
 function savePol() {
