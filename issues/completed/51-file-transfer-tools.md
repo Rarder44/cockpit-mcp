@@ -32,7 +32,11 @@ Two new MCP tools: `download_file` and `upload_file`.
       uploads carries "<base64 content, N chars>", never the content
 5. [x] tests/test_file_tools.py + test_mcp_tools.py updated (three tools)
 6. [x] docs: README (feature bullet + test list), 02-STRUCTURE, 05-RUN-AND-TEST
-7. [ ] commit+push, operator updates, live verify through the real MCP endpoint
+7. [x] commit+push (8080db3, v41), operator updated, live verified through the real endpoint:
+      tools/list shows the three tools; download_file /etc/hostname returned the file (size 7,
+      decoded "server"); upload_file wrote 3 bytes, cat confirmed, cleaned up. Note: the token
+      resolved to tier admin that day, so the read_only gate was not exercised live - it is
+      covered by unit tests (UPLOAD_TIERS).
 
 ## Design decision made during implementation: read_only upload gate
 Testing found the read_only tier's /tmp is a FRESH EPHEMERAL tmpfs per command (the semantics of
