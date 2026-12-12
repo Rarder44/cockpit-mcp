@@ -219,15 +219,23 @@ class ContainerFilter:
         state, r = self._status(cid)
         if state == "hidden":
             return False
+        # An explicit read decision wins over everything but hidden, new container or created
+        # through this proxy (operator's rule, issue 54: "if I change it, then from that moment
+        # on it will be read-only"). The map may already know a NEW container even though the
+        # baseline does not - r is not None then - so the ro check must come before "new".
+        # Live finding that forced this: test-b was marked read but stayed writable because
+        # it was new and the "new = full access" shortcut came first.
+        if r is not None:
+            full_id, names, projects = r
+            if self._match(self.ro, full_id, names, projects):
+                return False
+            if full_id in self.created_ids:
+                return True   # created through this proxy: name/short/full id all resolve to it
         if state == "new":
             return True   # appeared after the baseline: full access by default
         if state == "unknown":
             return False  # the map is unreachable: fail closed
         full_id, names, projects = r
-        if full_id in self.created_ids:
-            return True   # created through this proxy: name/short/full id all resolve to it
-        if self._match(self.ro, full_id, names, projects):
-            return False  # an explicit read decision: visible, not writable
         if self.default_rw:
             return True   # the operator's rule: no decision = read-write
         if not self.write:

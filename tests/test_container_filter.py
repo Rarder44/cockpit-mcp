@@ -364,6 +364,25 @@ try:
                                            docker_ro_proxy.ALLOWED_PATH)
     check("per-connection filters keep the restrictive default", not f54p.write_ok(NEUTRAL_ID),
           NEUTRAL_ID)
+    # an explicit read decision wins over the new-container / created shortcuts (issue 54 rule;
+    # the live finding: a container marked read was still writable because it was "new")
+    NEW_ID = "eeee5555" + "0" * 56
+    CONTAINERS.append({"Id": NEW_ID, "Names": ["/newly"], "Labels": {}})
+    try:
+        f54n = docker_ro_proxy.ContainerFilter("docker", fake_sock, "", [], 1,
+                                               docker_ro_proxy.ALLOWED_PATH,
+                                               ro=[NEW_ID, WEB_ID], default_rw=True)
+        f54n._baseline = {WEB_ID, DB_ID, NEUTRAL_ID}   # NEW_ID appeared after the baseline
+        f54n._map_at = 0.0
+        check("an explicit read decision wins even on a NEW container",
+              not f54n.write_ok(NEW_ID), NEW_ID)
+        f54n.created_ids.add(WEB_ID)
+        check("...and also wins over the created-container shortcut",
+              not f54n.write_ok(WEB_ID), WEB_ID)
+        check("an undecided container stays writable under default_rw",
+              f54n.write_ok(NEUTRAL_ID), NEUTRAL_ID)
+    finally:
+        CONTAINERS.pop()
 finally:
     CONTAINERS.pop()
 

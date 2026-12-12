@@ -34,5 +34,15 @@ filter (the default covers it) but stays: per-connection filters still use it, a
       (plugin 69). The operator chose the button over polling: the gap worry is answered by
       the fact that the GUI gates nothing.
 4. [x] docs in sync (README policy paragraph, 02-STRUCTURE docker_ro_proxy + app.js lines)
-5. [ ] operator updates the daemon; live check: create a container with NO decisions saved and
-       verify it is writable immediately, and that marking it read/hidden takes effect at once
+5. [~] live check round 1 (operator updated, 2026-12-12 ~19:50): two containers created with no
+     decisions - BOTH fully writable by default (the rule works). Operator then marked test-b
+     "read" on the page; the saved policy confirms it (read straight from history.db - the file
+     is readable in the tier, the documented read-anything design). BUT the decision did not
+     take effect: test-b stayed writable. Bug: the "new container = full access" shortcut came
+     BEFORE the explicit-decision checks, so a decision on a container created after the
+     baseline was ignored - violating the operator's rule "if I change it, then from that moment
+     on it will be read-only". Fixed: write_ok now checks the ro set (and created_ids) before
+     the "new" state; hidden still wins over everything. Filter tests 65 (3 new).
+     Round 2 pending: operator updates, then test-b must be read-only (writes 404, still
+     visible + readable) and test-a (undecided) must stay writable.
+6. [ ] operator updates the daemon; round-2 live check as above; then move to completed/
