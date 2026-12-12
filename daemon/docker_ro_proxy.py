@@ -101,6 +101,7 @@ class ContainerFilter:
         self.hidden = set(hidden or ())
         self._map = None
         self._map_at = 0.0
+        self._api_ver = None      # the daemon's min API version, negotiated once (see _list_path)
         # issue 52 follow-up: the containers that already existed the first time the filter looked.
         # Anything that appears LATER (the model created it with compose/run, the page has not
         # been refreshed) gets full read-write by default - the operator's rule: a container the
@@ -118,7 +119,11 @@ class ContainerFilter:
     def _list_path(self):
         if self.api == "podman":
             return "/v4.0/libpod/containers/json?all=1"
-        return "/v1.24/containers/json?all=1"
+        # Some builds refuse old clients ("minimum supported API version is 1.40"): ask the
+        # daemon what it speaks - /version is the one endpoint served unversioned - once.
+        if self._api_ver is None:
+            self._api_ver = _docker_ver(self.target) or "1.41"
+        return f"/v{self._api_ver}/containers/json?all=1"
 
     def container_map(self):
         """id -> {"names": [...], "projects": [...]}. None when the daemon cannot be reached or
@@ -527,6 +532,18 @@ def _snippet(body):
     return (body or b"")[:120].decode("utf-8", "replace").replace("\r", " ").replace("\n", " ")
 
 
+def _docker_ver(sock):
+    """Docker's minimum API version, via /version - the one endpoint every daemon serves
+    unversioned, whatever the client asks for. None when the daemon will not say."""
+    status, body = _raw_get_full(sock, "/version")
+    if status and status.startswith("HTTP/1.1 2") and body:
+        try:
+            return json.loads(body).get("min_api_version") or ""
+        except Exception:
+            pass
+    return ""
+
+
 def serve(cfg):
     """Start the docker proxy next to the control socket. Returns the Proxy, or raises OSError."""
     p = Proxy(sock_path(cfg), TARGET_SOCK)
@@ -654,8 +671,13 @@ def list_containers(docker_sock=TARGET_SOCK, podman_sock=PODMAN_SOCK):
     the daemon log carries it too."""
     out = {}
     errors = {}
-    for api, sock, list_path in (("docker", docker_sock, "/v1.24/containers/json?all=1"),
-                                 ("podman", podman_sock, "/v4.0/libpod/containers/json?all=1")):
+    for api, sock in (("docker", docker_sock), ("podman", podman_sock)):
+        if api == "podman":
+            list_path = "/v4.0/libpod/containers/json?all=1"
+        else:
+            # negotiate like the filter does: a fixed old version is refused by newer daemons
+            ver = _docker_ver(sock)
+            list_path = f"/v{ver or '1.41'}/containers/json?all=1"
         items = []
         if not os.path.exists(sock):
             errors[api] = f"no socket at {sock}"

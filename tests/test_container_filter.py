@@ -65,7 +65,10 @@ def fake_dockerd(sock_path):
             method, path = parts[0], parts[1]
             received.append((method, path))
             bare = path.split("?", 1)[0]
-            if bare.endswith("/containers/json"):
+            if bare == "/version":
+                # the negotiation endpoint: a fixed old API version is refused by newer daemons
+                body = b'{"Version":"28.0","min_api_version":"1.40"}'
+            elif bare.endswith("/containers/json"):
                 body = (json.dumps(CONTAINERS).encode() if LIST_MODE == "json"
                         else b"this-is-not-json")
             elif bare.endswith("/exec"):
@@ -291,12 +294,15 @@ check("an rw container is operable", b"200" in r, r[:120])
 hp.close()
 
 print("=== list_containers reads the daemons straight")
+received.clear()
 out = docker_ro_proxy.list_containers(docker_sock=fake_sock,
                                       podman_sock=os.path.join(tmp, "nope.sock"))
 check("the fake's containers come back with names and projects",
       len(out["docker"]) == len(CONTAINERS) and out["docker"][0]["names"] == ["web-app"]
       and out["docker"][0]["project"] == "stack", out)
 check("a missing podman socket is an empty list, not an error", out["podman"] == [], out)
+check("the API version is negotiated, not hardcoded old",
+      any(p.endswith("/v1.40/containers/json?all=1") for _, p in received), received)
 check("the errors dict explains the empty api",
       "no socket" in out["errors"].get("podman", "") and not out["errors"].get("docker"), out)
 LIST_MODE = "garbage"
