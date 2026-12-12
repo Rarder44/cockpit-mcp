@@ -46,3 +46,11 @@ filter (the default covers it) but stays: per-connection filters still use it, a
      Round 2 pending: operator updates, then test-b must be read-only (writes 404, still
      visible + readable) and test-a (undecided) must stay writable.
 6. [ ] operator updates the daemon; round-2 live check as above; then move to completed/
+## Resolution (round 2, 2026-12-12, after the write_ok ordering fix)
+Live check on the host, both containers up:
+- test-b (marked READ): exec refused, stop refused - but logs work and it stays visible in ps.
+  Visible + readable, not operable: exactly the rule.
+- test-a (NO decision): write inside works, stop+start work. No decision = read-write.
+- ps shows both (read does not hide; only hidden hides).
+The earlier round-1 bug (decision ignored on new containers) is fixed: explicit decisions now
+outrank the new/created shortcuts, hidden outranks everything. Done - moving to completed/.
