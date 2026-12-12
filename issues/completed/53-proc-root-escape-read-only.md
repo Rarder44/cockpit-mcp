@@ -84,3 +84,14 @@ only the host-process view inside the sandbox.
        probes added; tools/sandbox-test.sh section 2 flipped + section 6 added
 6. [ ] live verify on the host after the operator updates the daemon (run_command probes again),
        then move to completed/
+## Resolution (2026-12-12, live re-test after the operator updated the daemon)
+Daemon restarted 19:28:32 with the fix; the operator's adversarial battery re-run through the
+read_only MCP connection (checkbox on, create off, all containers hidden):
+- private /proc live: 5 visible processes (was 533), /proc/1 is bwrap, not systemd
+- BOTH old escape paths (write via /proc/1/root/etc, /proc/1/root/var/tmp): refused, EROFS
+- /proc/sys write: refused; control-socket dir empty even through the door
+- the docker socket seen through /proc/1/root is the proxy (filtered []), never the daemon
+- policy holds: ps -a empty; exec/start/stop/rm/logs on a real hidden container id all answer
+  'No such container'; run and pull both 'creation is not allowed'
+- CLI ping fix live: docker images works without the DOCKER_API_VERSION workaround
+Moved to completed/.
