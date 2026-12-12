@@ -67,12 +67,13 @@
         </label>
         <span class="hint">whether each command asks you first</span>
         <!-- Container runtime sockets (issue 27): off = hidden from the sandbox, read-only stays safe.
-             On = mounted, and the danger line below appears. One switch covers Docker AND Podman. -->
+             On = exposed through the filtering proxy, and the danger line below appears. One switch
+             covers Docker AND Podman. Issue 58: the danger line rewritten to match the proxy world. -->
         <span class="docker-set">
             <label class="set" title="When off, Docker and Podman sockets are hidden from the sandbox, so a read-only command cannot run commands inside a container.">
                 <input type="checkbox" id="set-docker"> Docker / Podman
             </label>
-            <span id="docker-warn" class="danger-warn" hidden>&#9888; warning: Docker and Podman are not mounted read-only &mdash; a read-only command could run commands inside a container</span>
+            <span id="docker-warn" class="danger-warn" hidden>&#9888; warning: Docker and Podman are exposed to the sandbox through a filtering proxy. Containers are read-write by default &mdash; mark them read or hidden below to restrict access.</span>
         </span>
         <!-- issue 52 UI: with the switch ON, the policy appears here. General: the create flag
              (removing a container counts as read-write on it, chosen per container below).
