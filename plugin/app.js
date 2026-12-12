@@ -34,7 +34,11 @@ var installDone = false; // issue 50: l'install e' finito bene: la pagina gira a
 var UPDATE_CACHE = "/tmp/cockpit-mcp-update-latest.sh";
 var UPDATE_CHECK_TIMEOUT = 15000;  // ms: oltre questo il check e' "appeso", non attende per sempre
 var calls = [];          // newest first
-var conns = [];          // the registered MCP clients (issue 52), never their tokens
+//NOTE: the MCP clients card (per-connection named tokens, issue 52) was removed at the
+// operator's request - "I don't want to give the client a name". The daemon-side commands
+// (connections/add_connection/update_connection) remain for CLI use; nothing on the page asks
+// for them again. The code below is kept commented out, not deleted.
+// var conns = [];        // the registered MCP clients (issue 52), never their tokens
 var pol = { create: false, decisions: {} };   // the system container policy (issue 52 UI)
 var contList = { docker: [], podman: [] };    // what the daemons run, for the policy dropdowns
 var pending = {};        // id -> call, the ones waiting for a human
@@ -73,8 +77,9 @@ function connect() {
         // settings and token fill the top bar / settings bar (issue 24)
         send({ cmd: "settings" });
         send({ cmd: "token" });
-        // issue 52: the registered clients, with their container permissions
-        send({ cmd: "connections" });
+        //NOTE: the MCP clients card is gone (operator: no client names); the page must not ask
+        // for the connection list again.
+        // send({ cmd: "connections" });
         // issue 36: subscribe to the pushed events and fetch whatever is already parked, so a
         // command from the MCP server shows up - with its buttons - without a reload.
         send({ cmd: "watch" });
@@ -378,8 +383,6 @@ function onLine(text) {
             }
         }
         else if (msg.kind === "token") { $("token-input").value = msg.token; }
-        // issue 52: the client list; and the one-time token of a freshly added client
-        else if (msg.connections) { conns = msg.connections; renderConns(); }
         // issue 52 UI: the system container policy and the live container list
         else if (msg.kind === "container_policy") {
             pol = msg.policy || { create: false, decisions: {} };
@@ -389,11 +392,9 @@ function onLine(text) {
             contList = msg.containers || { docker: [], podman: [] };
             renderPol();
         }
-        else if (msg.token && msg.ok) {
-            $("conns-note").textContent = "Token for \"" + (msg.name || "") + "\": " + msg.token
-                + " \u2014 shown once, never stored again";
-            send({ cmd: "connections" });
-        }
+        //NOTE: the MCP clients branches are gone with the card (operator: no client names).
+        // else if (msg.connections) { conns = msg.connections; renderConns(); }
+        // else if (msg.token && msg.ok) { ... one-time token of a freshly added client ... }
     }
 }
 
@@ -435,6 +436,16 @@ function expCard(c) {
 function renderCalls() {
     // daemon sends newest first; the table is oldest first, newest pinned at the bottom.
     var ordered = calls.slice().reverse();
+    // The "when" of one row: date and time in their own small columns; the full stamp rides
+    // along as the title so hovering says exactly when.
+    function whenBits(ts) {
+        var d = new Date((ts || 0) * 1000);
+        function p(n) { return (n < 10 ? "0" : "") + n; }
+        var date = p(d.getDate()) + "-" + p(d.getMonth() + 1);
+        var time = p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
+        var full = d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " + time;
+        return { date: date, time: time, full: full };
+    }
     // issue 38: a row expanded WHILE pending joins the history already open, and the expand-click
     // path never ran for it — ask for its output here, once per row, instead of leaving
     // "output loading…" on screen forever.
@@ -454,9 +465,12 @@ function renderCalls() {
     var html = "";
     ordered.forEach(function (c, i) {
         var cmd = (c.argv || []).join(" ");
+        var w = whenBits(c.created_at);
         html += '<div class="row ' + (i % 2 ? "odd" : "even") + '" data-id="' + esc(c.id) + '">'
              +  '<span class="col-exp"><button class="exp" data-act="expand" data-id="' + esc(c.id)
              +    '" title="Expand">' + (expanded[c.id] ? "\u25be" : "\u25b8") + "</button></span>"
+             +  '<span class="col-date" title="' + esc(w.full) + '">' + esc(w.date) + "</span>"
+             +  '<span class="col-time" title="' + esc(w.full) + '">' + esc(w.time) + "</span>"
              +  '<span class="col-cmd"><code class="cmd" title="' + esc(cmd) + '">' + esc(cmd) + "</code>"
              +    '<span class="meta">#' + esc(c.id) + " · " + esc(c.connection || "") + " · " + esc(c.tier) + "</span></span>"
              +  '<span class="col-status">' + statusChips(c) + "</span>"
@@ -510,10 +524,9 @@ function render() {
     renderApprovals();
 }
 
-// ===== MCP clients (issue 52) =====
-// Each client may be limited to a subset of containers. The lists are comma-separated container
-// names, ids (a prefix counts) or compose project names (the whole group). Inputs are read by id
-// on Save, and the list is only re-rendered when the daemon sends it back, so typing is not lost.
+//NOTE: renderConns and the MCP clients handlers were removed at the operator's request (the
+// card must not exist again). Kept here, commented out, so the history of the feature is not lost.
+/*
 function renderConns() {
     var html = "";
     conns.forEach(function (c) {
@@ -542,6 +555,7 @@ function renderConns() {
     if (!conns.length) html = '<p class="empty">No MCP clients registered yet.</p>';
     $("conns-list").innerHTML = html;
 }
+*/
 
 // ===== the system container policy (issue 52 UI) =====
 // The live containers, grouped by compose project, one dropdown each (hidden / read /
@@ -738,8 +752,8 @@ function attachEvents() {
         if (e.target.classList.contains("reason")) reasonFor[e.target.getAttribute("data-id")] = e.target.value;
     });
 
-    // MCP clients (issue 52): add, save the container permissions, revoke. The buttons are
-    // re-created on every render, so the handler lives on the container.
+    //NOTE: the MCP clients handlers were removed at the operator's request (no client names).
+    /*
     $("conns-add-btn").addEventListener("click", function () {
         var name = $("conns-name").value.trim();
         if (!name) return;
@@ -763,6 +777,7 @@ function attachEvents() {
             send({ cmd: "connections" });
         }
     });
+    */
 }
 
 function main() {

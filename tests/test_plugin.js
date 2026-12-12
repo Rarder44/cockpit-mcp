@@ -99,6 +99,10 @@ check("the event subscription was requested", sent.some(function (m) { return m.
       sent);
 check("the parked queue was requested", sent.some(function (m) { return m.cmd === "pending"; }),
       sent);
+// the MCP clients card is gone (operator: no client names): the page must not ask for the
+// connection list again, and must not re-render any of it
+check("the page does not ask for the connection list",
+      !sent.some(function (m) { return m.cmd === "connections"; }), sent);
 check("the banner stays hidden while connected", get("banner").hidden === true);
 clearSent();
 
@@ -178,6 +182,20 @@ check("expanding a row fetches its output once", sent.some(function (m) {
 fire("message", JSON.stringify({ call: { id: 3, argv: ["ls", "/var"], output: "bin\netc" } }));
 check("the expanded card shows the output", /bin/.test(get("calls").innerHTML),
       get("calls").innerHTML);
+
+console.log("=== the rows carry a small date and time (issue 52 UI)");
+fire("message", JSON.stringify({ calls: [{ id: 99, argv: ["date"], tier: "read_only",
+    created_at: 1765000000.0 }] }));
+var rowHtml = get("calls").innerHTML;
+check("the row has the two small columns", /col-date/.test(rowHtml) && /col-time/.test(rowHtml),
+      rowHtml);
+var wd = new Date(1765000000 * 1000);
+function wz(n) { return (n < 10 ? "0" : "") + n; }
+check("the date is day-month and the time is hour:min:sec",
+      rowHtml.indexOf(wz(wd.getDate()) + "-" + wz(wd.getMonth() + 1)) >= 0
+      && rowHtml.indexOf(wz(wd.getHours()) + ":" + wz(wd.getMinutes()) + ":" + wz(wd.getSeconds())) >= 0,
+      rowHtml);
+
 let tblDel = { getAttribute: function (k) { return k === "data-act" ? "delete" : "3"; } };
 get("calls").listeners.click[0]({ target: { closest: function () { return tblDel; } } });
 check("the delete button sends delete", sent.some(function (m) {
@@ -289,46 +307,6 @@ console.log("=== a dead daemon is reported, and offers to fix it");
     (btn.listeners.click || []).forEach(function (f) { f({}); });
     check("with no installer path nothing is spawned",
           /installer not found/.test(get("banner").innerHTML), get("banner").innerHTML);
-
-    console.log("=== MCP clients: container permissions (issue 52)");
-    fire("message", JSON.stringify({ ok: true, connections: [
-        { id: 3, name: "web", tier: "read_only", mode: "auto", enabled: 1,
-          read_list: "web-app", write_list: "", can_create: 0 }] }));
-    check("the list renders with the saved values",
-          /web-app/.test(get("conns-list").innerHTML), get("conns-list").innerHTML);
-
-    // save: the inputs are read by id, the button carries the connection id
-    get("conns-read-3").value = "web-app,db";
-    get("conns-write-3").value = "web-app";
-    get("conns-create-3").checked = true;
-    clearSent();
-    var fakeBtn = { getAttribute: function (a) { return a === "data-act" ? "save-conns" : "3"; } };
-    get("conns-list").fire("click", { target: { closest: function () { return fakeBtn; } } });
-    var upd = sent.filter(function (m) { return m.cmd === "update_connection"; })[0];
-    check("save sends update_connection with the three fields",
-          upd && upd.id === 3 && upd.read_list === "web-app,db" && upd.write_list === "web-app"
-          && upd.can_create === true, upd);
-    check("and asks for the fresh list",
-          sent.some(function (m) { return m.cmd === "connections"; }), sent);
-
-    // the one-time token of a freshly added client is shown, then the list is refreshed
-    clearSent();
-    fire("message", JSON.stringify({ ok: true, name: "bot", token: "sekrit", tier: "user",
-                                     mode: "auto" }));
-    check("the one-time token is shown once",
-          /sekrit/.test(get("conns-note").textContent), get("conns-note").textContent);
-    check("the list is refreshed after adding",
-          sent.some(function (m) { return m.cmd === "connections"; }), sent);
-
-    // the add form sends what was typed, trimmed
-    clearSent();
-    get("conns-name").value = "  bot2  ";
-    get("conns-tier").value = "user";
-    get("conns-mode").value = "approval";
-    (get("conns-add-btn").listeners.click || []).forEach(function (f) { f({}); });
-    var add = sent.filter(function (m) { return m.cmd === "add_connection"; })[0];
-    check("add sends the trimmed name, tier and mode",
-          add && add.name === "bot2" && add.tier === "user" && add.mode === "approval", add);
 
     console.log("=== the Docker policy section (issue 52 UI)");
     // an empty lookup must show the daemon's reason, not just "nothing found"

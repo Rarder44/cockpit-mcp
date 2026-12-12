@@ -124,6 +124,18 @@ set; _entries() now accepts a list as well as a comma-separated string (apply_po
 Open question for the operator: "user must be access exclusively to everything that is the whole
 file system" - the user tier's behaviour was NOT changed (own home only); only the labels moved.
 
+## Follow-up (same session): the MCP clients card is removed for good
+Operator: "This stuff must not exist, you must not reinsert it. I don't want to give the client a
+name." The card, its handlers and its CSS are gone from the page (commented out in app.js per the
+project's disabled-code rule, with the reason). The page no longer asks for `connections` at
+connect time; test_plugin checks that. The daemon-side commands (connections, add_connection,
+update_connection) and the db columns remain - harmless, usable from a CLI if ever needed - but
+nothing on the page offers them again. The per-container policy in the Docker section is THE way
+to limit containers now.
+
+Also in the same round: the commands table gained small date + time columns (day-month and
+hour:min:sec, full stamp as the title), and the filesystem/mode selects sit next to their labels.
+
 ## Notes and risks
 - The docker CLI resolves names client-side through `containers/json`, so with a read filter a
   name lookup of a hidden container naturally fails - the filter covers both ids and names
