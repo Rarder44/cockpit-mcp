@@ -242,13 +242,16 @@ else:
     # argv level: the containerd mask rides along in BOTH checkbox states (issue 46)
     argv_on = sandbox.build(["echo"], "read_only", dict(CFG, expose_container_sockets=True))
     argv_off = sandbox.build(["echo"], "read_only", dict(CFG))
-    if os.path.exists(sandbox.CONTAINERD_SOCK):
-        check("containerd masked with the checkbox off", sandbox.CONTAINERD_SOCK in argv_off, argv_off)
-        check("containerd masked with the checkbox on too", sandbox.CONTAINERD_SOCK in argv_on, argv_on)
-        r = executor.run(["test", "-S", sandbox.CONTAINERD_SOCK], tier="read_only", cfg=CFG)
-        check("read_only: containerd socket is not a socket inside", r.exit_code != 0, r.output)
+    if os.path.isdir(sandbox.CONTAINERD_DIR):
+        check("containerd punched with the checkbox off", sandbox.CONTAINERD_DIR in argv_off, argv_off)
+        check("containerd punched with the checkbox on too", sandbox.CONTAINERD_DIR in argv_on, argv_on)
+        # the whole directory, not just containerd.sock: the shim sockets under s/ control
+        # containers (issue 49)
+        r = executor.run(["/bin/sh", "-c", f"ls -A {sandbox.CONTAINERD_DIR} | wc -l"],
+                         tier="read_only", cfg=CFG)
+        check("read_only sees an empty /run/containerd", r.output.strip() == "0", r.output)
     else:
-        skip("containerd masking", "no containerd socket on this host")
+        skip("containerd punching", "no /run/containerd on this host")
     # the user tier relies on setpriv --clear-groups for docker.sock: its uid may be a member of
     # the docker group on the host (measured: neo is). Without the flag it would own the socket.
     if os.path.exists(sandbox.DOCKER_SOCK) and shutil.which("setpriv"):

@@ -48,11 +48,12 @@ DROP_CAPS = ("cap_kill",)
 DOCKER_SOCK = "/run/docker.sock"
 PODMAN_DIR = "/run/podman"
 PODMAN_USER_GLOB = "/run/user/*/podman"
-# issue 46: dockerd runs on containerd, and its socket (srw-rw---- root:root) is connectable from
-# the sandbox anyway because the sandbox runs as real root. Full containerd control is WORSE than
-# the Docker API (spawn containers, mount their filesystems), and its API cannot be filtered the
-# way Docker's HTTP API is - so it is masked in both checkbox states, no proxy.
-CONTAINERD_SOCK = "/run/containerd/containerd.sock"
+# issue 46/49: dockerd runs on containerd, and the WHOLE directory is dangerous: beside
+# containerd.sock it holds per-container SHIM task sockets under s/ (ttrpc - a shim socket
+# controls its container), measured connectable from the sandbox as root. So the entire directory
+# is punched, not just the main socket. No proxy exists for containerd and none is planned: its
+# API cannot be filtered like Docker's HTTP API, and full containerd control would be worse.
+CONTAINERD_DIR = "/run/containerd"
 
 
 def _container_socket_masks():
@@ -190,12 +191,13 @@ def build(argv, tier, cfg, uid=None):
         base += _podman_masks(cfg)
 
     if tier == "read_only":
-        # issue 46: containerd is masked in BOTH checkbox states (see the constant's comment).
-        # read_only only: the mask's bind setup fails under the user tier's unprivileged account
-        # (measured: "Can't mkdir parents ... Permission denied"), and there the uid has no
-        # rights on the root:root socket anyway.
-        if os.path.exists(CONTAINERD_SOCK):
-            base += ["--dev-bind", "/dev/null", CONTAINERD_SOCK]
+        # issue 46/49: the whole containerd directory is punched in BOTH checkbox states (see the
+        # constant's comment): the shim sockets under s/ control containers, and the bind-style
+        # single-file mask failed under the user tier anyway (issue 48 follow-up 1). The user tier
+        # needs no punch: its uid cannot traverse drwx------ root dirs or connect to root:root
+        # sockets - permissions alone close it.
+        if os.path.isdir(CONTAINERD_DIR):
+            base += ["--tmpfs", CONTAINERD_DIR]
         # host pids must not be signalable: see the --unshare-pid note in the module docstring
         base.append("--unshare-pid")
         base += _punches()

@@ -32,3 +32,6 @@ it, sandbox uid 1000 would own docker.sock access outright.
 4. [x] docs: README
 5. [ ] commit+push, operator updates, live verify: test -S containerd.sock false inside,
       user-tier connect to docker.sock refused
+## Superseded in part by issue 49
+The single-file mask left the shim sockets under /run/containerd/s/ reachable from the sandbox
+(measured: connect YES). Issue 49 punches the whole directory instead.
