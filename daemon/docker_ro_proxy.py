@@ -494,6 +494,13 @@ def _send_transformed(conn, resp, filt, kind):
 
 def _raw_get(target, path):
     """One GET straight to the real daemon (never through a filter), body only. None on failure."""
+    return _raw_get_full(target, path)[1]
+
+
+def _raw_get_full(target, path):
+    """The same GET, but keeping the status line: (status, body). The container list needs the
+    status to tell "the daemon said no" from "the answer is not JSON", and to show the snippet
+    that explains a refusal."""
     try:
         up = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         up.settimeout(5)
@@ -507,11 +514,17 @@ def _raw_get(target, path):
             data += chunk
         up.close()
     except OSError:
-        return None
+        return None, None
     head, _, body = data.partition(b"\r\n\r\n")
     if b"transfer-encoding" in head.lower() and b"chunked" in head.lower():
         body = _dechunk(body)
-    return body
+    status = head.split(b"\r\n")[0].decode("utf-8", "replace") if head else ""
+    return status, body
+
+
+def _snippet(body):
+    """A printable slice of a raw answer, for error messages: what the daemon actually said."""
+    return (body or b"")[:120].decode("utf-8", "replace").replace("\r", " ").replace("\n", " ")
 
 
 def serve(cfg):
@@ -647,9 +660,12 @@ def list_containers(docker_sock=TARGET_SOCK, podman_sock=PODMAN_SOCK):
         if not os.path.exists(sock):
             errors[api] = f"no socket at {sock}"
         else:
-            body = _raw_get(sock, list_path)
+            status, body = _raw_get_full(sock, list_path)
             if body is None:
                 errors[api] = f"cannot query {sock}"
+            elif not status.startswith("HTTP/1.1 2"):
+                # the daemon answered, but not with a list: show what it said
+                errors[api] = f"{sock} answered {status or 'nothing'}: {_snippet(body)}"
             else:
                 try:
                     for it in json.loads(body) or []:
@@ -659,7 +675,7 @@ def list_containers(docker_sock=TARGET_SOCK, podman_sock=PODMAN_SOCK):
                             "project": (it.get("Labels") or {}).get(COMPOSE_LABEL[api], ""),
                         })
                 except Exception:
-                    errors[api] = f"unparseable answer from {sock}"
+                    errors[api] = f"unparseable answer from {sock}: {_snippet(body)}"
         out[api] = items
     if errors:
         print(f"[docker-ro] container_list: {errors}", file=sys.stderr)

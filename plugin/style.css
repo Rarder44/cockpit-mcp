@@ -68,9 +68,10 @@ body {
     position: fixed; top: 4rem; right: .7rem; width: 12rem; z-index: 20;
     display: flex; flex-direction: column; gap: .3rem; padding: 0 0 .7rem;
 }
-.side-menu .set { display: flex; flex-direction: column; gap: .2rem; font-weight: 600; padding: 0 .8rem; }
+.side-menu .set { display: flex; flex-direction: row; align-items: center; gap: .4rem;
+                  font-weight: 600; padding: 0 .8rem; }
 .side-menu select {
-    font: inherit; width: 100%; border: 1px solid var(--line); border-radius: 8px;
+    font: inherit; flex: 1; min-width: 0; border: 1px solid var(--line); border-radius: 8px;
     padding: .25rem .4rem; background: var(--card);
 }
 .side-menu .hint { color: var(--ink-soft); font-size: .74rem; padding: 0 .8rem; }
@@ -305,9 +306,9 @@ details.card summary h2 { font-size: .95rem; margin: 0; }
 /* ===== the Docker policy section (issue 52 UI) ===== */
 
 .docker-section { margin-top: .6rem; border-top: 1px solid var(--line); }
-/* the .set labels stack (column) in the side menu; in the policy section the checkbox/select
-   must sit NEXT TO the text, like the Docker switch above */
-.docker-section .set { flex-direction: row; align-items: center; }
+/* the checkbox/select labels sit NEXT TO the text, like the Docker switch above; the box
+   already has the padding, so the labels must not add a second left inset */
+.docker-section .set { flex-direction: row; align-items: center; padding: 0; }
 .pol-box { padding: .5rem .8rem; border-bottom: 1px solid var(--line); }
 .pol-box:last-child { border-bottom: 0; }
 .pol-title { font-size: .8rem; font-weight: 600; display: flex; justify-content: space-between;

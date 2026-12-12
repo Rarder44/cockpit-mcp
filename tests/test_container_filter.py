@@ -299,6 +299,13 @@ check("the fake's containers come back with names and projects",
 check("a missing podman socket is an empty list, not an error", out["podman"] == [], out)
 check("the errors dict explains the empty api",
       "no socket" in out["errors"].get("podman", "") and not out["errors"].get("docker"), out)
+LIST_MODE = "garbage"
+out2 = docker_ro_proxy.list_containers(docker_sock=fake_sock,
+                                       podman_sock=os.path.join(tmp, "nope.sock"))
+check("an unparseable answer shows what the daemon said",
+      "unparseable" in out2["errors"].get("docker", "")
+      and "this-is-not-json" in out2["errors"]["docker"], out2["errors"])
+LIST_MODE = "json"
 
 # ===== the per-connection factory =====
 print("=== sock_for: per-connection sockets, cache and invalidation")
