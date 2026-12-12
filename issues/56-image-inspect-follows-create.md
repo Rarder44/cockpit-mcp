@@ -30,3 +30,8 @@ Code + tests done (proxy 38/38, 6 new: inspect passes with create on, 403s with 
 list stays unconditional both ways). Live verification pending: the inspect rule lives in the
 proxy, so the operator must update the daemon first. Then I run the two-service Compose test -
 with the checkbox on both containers should come up; with it off Compose dies at its first step.
+
+## Note
+Live verification of this issue was interrupted by issue 57 (compose's next step, network
+inspect). Both fixes ride in one daemon update; the two-service Compose test verifies them
+together.

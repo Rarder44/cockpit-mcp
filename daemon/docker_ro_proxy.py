@@ -71,6 +71,11 @@ _EXEC_START = re.compile(r"^/(?:v\d+(?:\.\d+)*/)?exec/([^/]+?)(?:/|$)")
 # image inspect (GET /images/<name>/json): compose/pull ask this first to check an image exists.
 # Distinct from the plain image list (images/json), which has no middle segment and stays allowed.
 _IMG_INSPECT = re.compile(r"^/(?:v\d+(?:\.\d+)*/)?images/([^/]+?)/json$")
+# network inspect (GET /networks/<id>): compose inspects its project network before creating it.
+# The answer lists every connected container by id/name, so it is relayed through scrub_network()
+# (issue 57) - hidden containers are stripped, the rest passes. The network LIST (networks) is a
+# separate, unconditional path and carries no container info.
+_NET_INSPECT = re.compile(r"^/(?:v\d+(?:\.\d+)*/)?networks/([^/]+?)$")
 
 MAP_TTL = 5             # seconds the container map (id -> names + compose projects) is cached
 MAX_BUFFERED_BYTES = 4 * 1024 * 1024   # the buffered answers (containers/json, create, exec)
@@ -272,12 +277,37 @@ class ContainerFilter:
                 kept.append(it)
         return json.dumps(kept).encode()
 
+    def scrub_network(self, body):
+        """The network-inspect answer with HIDDEN containers stripped from its Containers map.
+        A network inspect lists every connected container by id and name, which would otherwise
+        leak the hidden ones (issue 57). None when a hidden set exists and the body is not the
+        expected JSON object - fail closed rather than relay an unscrubbed answer."""
+        if not self.hidden:
+            return body
+        try:
+            cfg = json.loads(body)
+        except Exception:
+            return None
+        if not isinstance(cfg, dict):
+            return None
+        conts = cfg.get("Containers")
+        if isinstance(conts, dict):
+            cfg["Containers"] = {k: v for k, v in conts.items() if not self._hidden_cid(k)}
+        return json.dumps(cfg).encode()
+
+    def _hidden_cid(self, cid):
+        # network inspect keys are full container ids; match exactly, or by prefix for a short id
+        if cid in self.hidden:
+            return True
+        return any(h.startswith(cid) for h in self.hidden if len(cid) >= 12)
+
     # ===== one request =====
     def authorize(self, method, bare):
         """Decide one request (bare = path without query). Returns:
-            ("pass", buffer)     forward it; buffer is None, "list", "exec" or "created" - the
-                                 small JSON answer of exec/created is parsed for its Id, "list"
-                                 is the containers/json rewrite
+            ("pass", buffer)     forward it; buffer is None, "list", "exec", "created" or
+                                 "netinspect" - the small JSON answer of exec/created is parsed
+                                 for its Id, "list" is the containers/json rewrite, "netinspect"
+                                 strips hidden containers from a network's Containers map
             ("deny", code, message)
         """
         if method in ALLOWED_METHODS:
@@ -298,6 +328,12 @@ class ContainerFilter:
                 if self.can_create:
                     return ("pass", None)
                 return ("deny", 403, "image inspect is not allowed for this connection")
+            # network inspect (GET /networks/<id>): compose checks its project network here. Not
+            # gated on the checkbox (networks are not containers, and the network LIST already
+            # passes), but the answer is scrubbed so hidden containers never leak through it.
+            m = _NET_INSPECT.match(bare)
+            if m:
+                return ("pass", "netinspect")
             if not self.allowed.match(bare):
                 return ("deny", 403, "method/path not allowed")
             if _CIDS_LIST.match(bare):
@@ -556,6 +592,11 @@ def _send_transformed(conn, resp, filt, kind):
         body = filt.filter_list(body)
         if body is None:
             conn.sendall(_reply(502, "cannot filter the container list"))
+            return
+    elif kind == "netinspect":
+        body = filt.scrub_network(body)
+        if body is None:
+            conn.sendall(_reply(502, "cannot filter the network answer"))
             return
     elif kind in ("exec", "created"):
         # the operation went through whatever we parse here; a parse miss costs bookkeeping only

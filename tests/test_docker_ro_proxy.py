@@ -236,6 +236,54 @@ check("create-off: the image LIST stays unconditional (passes)",
       b"200" in r and received == [("GET", "/v1.51/images/json")], (r[:80], received))
 proxy_i_off.close()
 
+# ===== network inspect scrubbing (issue 57): a network answer must not leak hidden containers =====
+print("=== network inspect (GET /networks/<id>) is scrubbed of hidden containers")
+hid = "a" * 64          # a full fake hidden id
+vis = "b" * 64          # a full fake visible id
+net_cfg = _json.dumps({"Name": "pc_default", "Containers": {
+    hid: {"Name": "/hidden-one", "IPv4Address": "10.0.0.2/16"},
+    vis: {"Name": "/web", "IPv4Address": "10.0.0.3/16"}}}).encode()
+filt_net = docker_ro_proxy.ContainerFilter("docker", fake_i, [], [], True,
+                                           docker_ro_proxy.ALLOWED_PATH, hidden=[hid])
+scrubbed = filt_net.scrub_network(net_cfg)
+check("the hidden container is stripped from the Containers map",
+      scrubbed is not None and hid.encode() not in scrubbed and b"hidden-one" not in scrubbed,
+      scrubbed)
+check("the visible container stays", scrubbed is not None and vis.encode() in scrubbed
+      and b"/web" in scrubbed, scrubbed)
+filt_net_plain = docker_ro_proxy.ContainerFilter("docker", fake_i, [], [], True,
+                                                 docker_ro_proxy.ALLOWED_PATH)
+check("no hidden set = passthrough unchanged", filt_net_plain.scrub_network(net_cfg) == net_cfg)
+check("a hidden set + a non-JSON body fails closed (None)",
+      filt_net.scrub_network(b"not json") is None)
+r404 = filt_net.scrub_network(_json.dumps({"message": "network not found"}).encode())
+check("a 404-style body (no Containers) passes through unscrubbed",
+      r404 is not None and b"network not found" in r404, r404)
+
+# end-to-end: the path is allowed (reaches the fake), not a 403; and fail-closed with a hidden set
+fake_n = os.path.join(tmp, "docker-n.sock")
+fake_dockerd(fake_n)
+filt_net_e2e = docker_ro_proxy.ContainerFilter("docker", fake_n, [], [], True,
+                                               docker_ro_proxy.ALLOWED_PATH)
+proxyp_net = os.path.join(tmp, "docker-ro-net.sock")
+proxy_net = docker_ro_proxy.Proxy(proxyp_net, target=fake_n, filt=filt_net_e2e)
+received.clear()
+r = talk(proxyp_net, REQ("GET", "/v1.51/networks/pc_default"))
+check("the network inspect path is allowed and reaches the fake",
+      received == [("GET", "/v1.51/networks/pc_default")], received)
+check("with no hidden set the answer passes through (200)", b"200" in r, r[:120])
+proxy_net.close()
+
+filt_net_hid = docker_ro_proxy.ContainerFilter("docker", fake_n, [], [], True,
+                                               docker_ro_proxy.ALLOWED_PATH, hidden=["a" * 64])
+proxyp_net2 = os.path.join(tmp, "docker-ro-net2.sock")
+proxy_net2 = docker_ro_proxy.Proxy(proxyp_net2, target=fake_n, filt=filt_net_hid)
+received.clear()
+r = talk(proxyp_net2, REQ("GET", "/v1.51/networks/pc_default"))
+check("with a hidden set, a non-JSON network answer fails closed (502, no leak)",
+      b"502" in r and b"hello-from-fake-dockerd" not in r, r[:120])
+proxy_net2.close()
+
 # ===== the podman relay (issue 48): same Proxy class, podman allowlist =====
 print("=== podman proxy: same rules, podman paths")
 pf = os.path.join(tmp, "podman-fake.sock")
