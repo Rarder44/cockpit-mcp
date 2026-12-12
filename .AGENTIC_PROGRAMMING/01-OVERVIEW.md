@@ -40,13 +40,17 @@ The socket channel is the same mechanism `cockpit-podman` uses for `podman.socke
 
 The read-only tier is a bubblewrap bind-mount sandbox running as root: the host's own root is bound
 read-only, so writes fail with `EROFS` from the kernel rather than from any classification of the
-command. Reads of anything on the host still work, and host processes stay visible because the PID
-namespace is shared.
+command. Reads of anything on the host still work. `/proc` is a PRIVATE procfs (with the PID
+namespace shared, host processes are neither signalable nor visible from inside): the old
+read-only bind of the host `/proc` exposed `/proc/<pid>/root`, a door into the host's read-write
+view that sandbox root could walk through — the measured escape of issue 53. `/proc/sys` is
+re-bound read-only on top, because a bare fresh procfs lets root write the host sysctl.
 
 The exact argument list and the reasons each option is there are measured, not guessed — see
-`ANALYSIS-sandbox-and-transport.md` §2.4 and §2.5. Two of them were forced by findings: `--proc`
-must be a read-only bind (a fresh procfs lets root write `/proc/sys` on the real host), and the D-Bus
-punch must be conditional because bwrap aborts when a mountpoint does not exist.
+`ANALYSIS-sandbox-and-transport.md` §2.4 and §2.5. Three of them were forced by findings: the
+private `/proc` plus the `/proc/sys` re-bind close the issue 53 escape without reopening the
+measured sysctl hole, and the D-Bus punch must be conditional because bwrap aborts when a
+mountpoint does not exist.
 
 ## Where to read next
 

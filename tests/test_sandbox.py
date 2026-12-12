@@ -94,8 +94,12 @@ else:
     argv = sandbox.build(["echo", "hi"], "read_only", CFG)
     check("read_only uses bwrap", argv[0].endswith("bwrap"), argv[0])
     check("host root is bound read-only", ["--ro-bind", "/", "/"] == argv[1:4], argv[1:4])
-    check("/proc is a ro bind, not a fresh mount", "--proc" not in argv,
-          "a fresh procfs lets root write /proc/sys on the real host")
+    # issue 53: the host's /proc ro-bound exposed /proc/<pid>/root (a door into the host's
+    # read-write view). read_only now gets a private procfs, with /proc/sys ro-bound on top.
+    check("read_only gets a private /proc, not the host's",
+          "--proc" in argv and argv[argv.index("--proc") + 1] == "/proc"
+          and ["--ro-bind", "/proc/sys", "/proc/sys"] in [argv[i:i + 3] for i in range(len(argv) - 2)],
+          argv)
     check("/tmp is the writable exception", "--tmpfs" in argv)
 
 print("=== refusal, not silent weakening")
@@ -140,7 +144,10 @@ check("reading a root-only file still works", r.exit_code == 0 and r.output.stri
 r = executor.run(["/bin/sh", "-c", "ls -d /proc/[0-9]* | wc -l"], tier="read_only", cfg=CFG)
 inside = int(r.output.strip() or 0)
 host = len([d for d in os.listdir("/proc") if d.isdigit()])
-check("host processes stay visible", inside >= host - 2, f"{inside} vs {host}")
+# issue 53 flipped this: the private /proc shows only the sandbox's own processes, so host
+# processes are no longer visible (they were before, via the ro-bound host /proc).
+check("host processes are hidden behind the private /proc", inside < host - 2 and inside <= 20,
+      f"{inside} vs {host}")
 
 print("=== read_only: signals are blocked, which is the part a ro mount does not give")
 # Two victims. The nobody-owned one proves the CAP_KILL drop; the root-owned one proves the
@@ -166,6 +173,23 @@ else:
     r = executor.run(["/bin/sh", "-c", f"kill -0 {root_victim.pid}"], tier="read_only", cfg=CFG)
     check("cannot signal a root-owned host process (pid namespace)", r.exit_code != 0, r.output)
     root_victim.kill(); root_victim.wait()
+
+print("=== read_only: the /proc/<pid>/root escape is closed (issue 53)")
+# The old sandbox ro-bound the host's /proc: /proc/<pid>/root was a symlink into the host's
+# READ-WRITE mount view, walkable by sandbox root (measured 2026-12-12: real docker socket,
+# host filesystem writes, the daemon's control socket). The private procfs leaves no host pid
+# to walk through; these probes prove the door is gone while reads still work (by design).
+if not (IS_ROOT and HAVE_BWRAP):
+    skip("/proc/<pid>/root escape", "needs root and bwrap")
+else:
+    r = executor.run(["/bin/sh", "-c",
+                      "echo x > /proc/1/root/etc/cockpit-mcp-escape-probe 2>&1; echo rc=$?"],
+                     tier="read_only", cfg=CFG)
+    check("a write through /proc/1/root fails", "rc=0" not in r.output, r.output)
+    r = executor.run(["/bin/sh", "-c", "head -c 5 /proc/1/root/etc/passwd"],
+                     tier="read_only", cfg=CFG)
+    check("reads through /proc/1/root still work (read-anything survives)",
+          r.exit_code == 0 and r.output.strip(), r.output)
 
 print("=== admin tier is genuinely unsandboxed")
 r = executor.run(["/bin/sh", "-c", "echo x > /tmp/cockpit-mcp-admin"], tier="admin", cfg=CFG)

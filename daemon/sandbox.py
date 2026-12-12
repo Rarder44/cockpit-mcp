@@ -5,15 +5,23 @@ exist because a plausible alternative was proven unsafe. See ANALYSIS-sandbox-an
 §2.4. In short:
 
   --ro-bind / /          the host's own root, read-only. Writes fail with EROFS from the kernel.
-  --ro-bind /proc /proc  NOT a fresh --proc: a fresh procfs lets root write /proc/sys on the real
-                         host. The ro bind still shows every host process, so the view stays exact.
+  --proc /proc           a PRIVATE procfs (read_only only): shows just the sandbox's own processes.
+                         The host's /proc ro-bound used to live here, for an "exact view" of the
+                         host - but it exposed /proc/<pid>/root, a door into the host's READ-WRITE
+                         view that sandbox root could walk through (measured escape, issue 53: real
+                         docker socket, host filesystem writes, the daemon's control socket).
+  --ro-bind /proc/sys /proc/sys
+                         on top of the private proc: a fresh procfs ALONE lets root write the host's
+                         sysctl (measured, ANALYSIS §2.4); the ro bind closes that hole again.
   --dev /dev             minimal /dev, so there is no block device to write raw to.
   --tmpfs /tmp           the writable exception.
   --unshare-pid          the tier runs as real root, and kill() on a same-uid process needs no
                          CAP_KILL: without this, sandbox root could signal any root-owned host
                          process (measured, see issues/sandbox-can-signal-root-host-processes.md).
-                         A child pid namespace makes every host pid unaddressable, while the
-                         ro-bound /proc still lists all host processes, so `ps` stays truthful.
+                         A child pid namespace makes every host pid unaddressable; together with
+                         the private /proc above, host processes are neither signalable nor visible
+                         from inside. The old "exact view" is the price of closing issue 53 - the
+                         sandbox's own processes are still visible from the HOST side either way.
   --tmpfs /run/dbus      hides the system bus. Required because a read-only mount does NOT stop
                          connect() on a unix socket - measured. Must be conditional: bwrap aborts
                          the whole sandbox if the mountpoint does not exist.
@@ -167,7 +175,6 @@ def build(argv, tier, cfg, uid=None, conn=None):
 
     base = [bwrap,
             "--ro-bind", "/", "/",
-            "--ro-bind", "/proc", "/proc",
             "--dev", "/dev",
             "--tmpfs", "/tmp"]
     # extra writable paths the operator declared; /tmp is already covered above
@@ -198,6 +205,12 @@ def build(argv, tier, cfg, uid=None, conn=None):
         base += _podman_masks(cfg, conn)
 
     if tier == "read_only":
+        # issue 53: a PRIVATE procfs instead of the host's ro-bound /proc. The ro bind exposed
+        # /proc/<pid>/root - a symlink into the host's read-write mount view, walkable by sandbox
+        # root (measured 2026-12-12: real docker socket, host writes, control socket). The private
+        # proc in the child pid ns lists only the sandbox's own processes: no host pid, no door.
+        # The ro-bind on top keeps /proc/sys unwritable (the measured hole of a bare fresh proc).
+        base += ["--proc", "/proc", "--ro-bind", "/proc/sys", "/proc/sys"]
         # issue 46/49: the whole containerd directory is punched in BOTH checkbox states (see the
         # constant's comment): the shim sockets under s/ control containers, and the bind-style
         # single-file mask failed under the user tier anyway (issue 48 follow-up 1). The user tier
@@ -220,6 +233,11 @@ def build(argv, tier, cfg, uid=None, conn=None):
         return base + [capsh, "--drop=" + ",".join(DROP_CAPS), "--", "-c", inner]
 
     if tier == "user":
+        # the host's /proc stays ro-bound HERE (unlike read_only): this tier's uid cannot walk
+        # through root-owned /proc/<pid>/root entries (the ptrace access check denies it) and no
+        # host process runs as the dedicated sandbox account, so the issue 53 door does not exist
+        # at this tier - and the host-process view survives for it.
+        base += ["--ro-bind", "/proc", "/proc"]
         # the same punches as read_only (issue 45): connect() on a unix socket is not a file
         # write, so uid restriction alone does not hide /run/dbus or the control socket.
         base += _punches()

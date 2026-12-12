@@ -71,10 +71,11 @@ What each section means:
 | section | what it proves |
 |---|---|
 | 1 write blocking | `EROFS` from the kernel in `/etc`, `/usr`, `/var`, `/opt`, `/srv`, `/proc/sys`; `/tmp` writable |
-| 2 exact view | host processes, `/etc/passwd`, `/usr/bin`, host binaries against host glibc |
+| 2 the view from inside | private `/proc` (only own processes, issue 53), `/etc/passwd`, `/usr/bin`, host binaries against host glibc |
 | 3 unix socket | the D-Bus hole, with a read-write control case so a refusal cannot be a false negative |
 | 4 resource limits | a runaway loop is killable inside the sandbox |
 | 5 non-filesystem effects | signals: a root-owned host pid is unreachable (the `--unshare-pid` fix) while own children stay killable, and a ro-bound dir is readable but unwritable |
+| 6 the /proc door | issue 53: a write through `/proc/1/root` is refused (the escape is closed) while reads through it still work |
 
 Reading the summary: **FAIL is not always a defect.** The socket `CONNECTED` result is a measured
 property of read-only mounts, not a bug in our code — the fix is the `--tmpfs` punch, which the suite

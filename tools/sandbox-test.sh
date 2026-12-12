@@ -15,12 +15,15 @@ ok()   { echo "  PASS  $1" | tee -a "$LOG"; pass=$((pass+1)); }
 bad()  { echo "  FAIL  $1" | tee -a "$LOG"; fail=$((fail+1)); }
 skipped() { echo "  SKIP  $1" | tee -a "$LOG"; skip=$((skip+1)); }
 
-# The sandbox under test: whole host root read-only, /proc bound read-only (NOT a fresh --proc:
-# a fresh procfs lets root write /proc/sys on the real host - measured), minimal /dev, writable
-# /tmp, child PID namespace (host pids stay listed via the ro /proc but become unaddressable,
-# so kill() cannot reach them - issues/sandbox-can-signal-root-host-processes.md). The ro /proc
-# bind still shows every host process, so the "exact view" survives.
-SB=( "$BWRAP" --ro-bind / / --ro-bind /proc /proc --dev /dev --tmpfs /tmp --unshare-net --unshare-pid )
+# The sandbox under test: whole host root read-only, a PRIVATE /proc (NOT the host's ro-bound
+# one: that exposed /proc/<pid>/root, a door into the host's read-write view for sandbox root -
+# measured escape, issues/53-proc-root-escape-read-only.md; the private proc shows only the
+# sandbox's own processes), /proc/sys ro-bound on top (a bare fresh procfs let root write the
+# host sysctl - measured), minimal /dev, writable /tmp, child PID namespace (host pids become
+# unaddressable - issues/sandbox-can-signal-root-host-processes.md). The cost of the private
+# /proc: host processes are no longer visible from inside; the old "exact view" is gone on
+# purpose (issue 53).
+SB=( "$BWRAP" --ro-bind / / --proc /proc --ro-bind /proc/sys /proc/sys --dev /dev --tmpfs /tmp --unshare-net --unshare-pid )
 
 run_sb() { "${SB[@]}" /bin/sh -c "$1" 2>&1; }
 
@@ -56,15 +59,15 @@ echo "$out" | grep -qi "read-only\|permission\|denied" \
     && ok "/proc/sys write refused -> $(echo "$out" | head -1)" \
     || bad "/proc/sys write SUCCEEDED - dangerous"
 
-# ===== 2. is the view still the real system? =====
+# ===== 2. what the sandbox sees (and no longer sees) =====
 echo
-echo "=== 2. exact view of the host"
+echo "=== 2. the view from inside"
 # count via /proc, not ps: busybox ps has different flags and Alpine has no procps
 hn=$(ls -d /proc/[0-9]* 2>/dev/null | wc -l)
 n=$(run_sb "ls -d /proc/[0-9]* 2>/dev/null | wc -l")
 if [ -z "$n" ]; then skipped "cannot count processes in sandbox"
-elif [ "$n" -ge $((hn - 2)) ]; then ok "sees host processes (sandbox $n vs host $hn) - ro-bound /proc"
-else bad "sees only $n of $hn host processes - PID view leaked in"; fi
+elif [ "$n" -le 10 ]; then ok "sees only its own processes ($n vs $hn on the host) - private /proc (issue 53)"
+else bad "sees $n of $hn processes - the host /proc leaked in"; fi
 
 run_sb "cat /proc/net/dev 2>/dev/null | grep -q lo" \
     && ok "network view present (/proc/net/dev readable)" || skipped "no /proc/net/dev"
@@ -183,7 +186,8 @@ echo
 echo "=== 5. known non-filesystem side effects"
 # signals: the tier now runs with --unshare-pid (issues/sandbox-can-signal-root-host-processes.md):
 # a root-owned host victim is the meaningful one, because the same-uid rule lets root signal
-# same-uid targets WITHOUT CAP_KILL. Its pid is a host pid, unaddressable from the child ns.
+# same-uid targets WITHOUT CAP_KILL. Its pid is a host pid, unaddressable from the child ns
+# (and no longer even listed, since issue 53 replaced the ro-bound /proc with a private one).
 # NB: do not use pid 1 for this - inside the child ns, pid 1 is the sandbox's own init.
 sleep 30 & VICTIM=$!
 sleep 0.3
@@ -206,6 +210,22 @@ run_sb "cat '$HOME/rostest/f'; echo x >> '$HOME/rostest/f' 2>&1" | grep -qi "rea
     && ok "a ro-bound dir is readable AND unwritable -> can allow /run reads but hide /run/dbus" \
     || bad "ro-bound dir behaviour unexpected"
 rm -rf "$HOME/rostest"
+
+# ===== 6. the /proc/<pid>/root escape (issue 53) =====
+echo
+echo "=== 6. the /proc door into the host's read-write view"
+# the old design ro-bound the host's /proc: /proc/<pid>/root was a symlink into the host's
+# READ-WRITE mount view, walkable by sandbox root (measured 2026-12-12: real docker socket,
+# host filesystem writes, the daemon's control socket). The private procfs leaves no host pid.
+out=$(run_sb "echo x > /proc/1/root/etc/cockpit-mcp-escape-probe 2>&1; echo rc=\$?")
+if echo "$out" | grep -q "rc=0"; then
+    bad "write through /proc/1/root SUCCEEDED - the escape is open"
+else
+    ok "write through /proc/1/root refused (the door is closed)"
+fi
+out=$(run_sb "head -c 5 /proc/1/root/etc/passwd 2>/dev/null")
+[ -n "$out" ] && ok "reads through /proc/1/root still work (read-anything survives)" \
+    || bad "read through /proc/1/root broken: $out"
 
 # ===== summary =====
 echo

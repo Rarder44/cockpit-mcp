@@ -69,7 +69,7 @@ The Cockpit page. No build step — copy the directory and it works.
 | Script | Purpose |
 |---|---|
 | `extract-rpm.py` | Extract an RPM without root and without `cpio`/`bsdtar`: `rpm2cpio` piped into a small newc reader. Fedora pads to a 4-byte boundary, not newc's 2. `python3 tools/extract-rpm.py <rpm> <outdir>` |
-| `sandbox-test.sh` | Verifies the read-only bwrap sandbox: write blocking, "exact view" of the host, unix-socket connect (the D-Bus hole) with a control case, resource limits. `BWRAP=/path/to/bwrap tools/sandbox-test.sh`. Must be run by `bash` (uses arrays) and, for meaningful results, as root. |
+| `sandbox-test.sh` | Verifies the read-only bwrap sandbox: write blocking, the private `/proc` view (issue 53), unix-socket connect (the D-Bus hole) with a control case, the `/proc/<pid>/root` escape probes, resource limits. `BWRAP=/path/to/bwrap tools/sandbox-test.sh`. Must be run by `bash` (uses arrays) and, for meaningful results, as root. |
 | `remote-sandbox-test.sh` | Runs the suite on the target container over ssh: installs bubblewrap/python3/bash, uploads the suite, runs it as root. `tools/remote-sandbox-test.sh` |
 | `probe-proc-write.sh` + `probe-proc-remote.sh` | Which bwrap option actually stops root writing through `/proc`. The payload half is scp'd because heredocs do not survive sshpass. `tools/probe-proc-write.sh` |
 | `probe-capkill-remote.sh` | Tests whether `CAP_KILL` can be dropped while keeping read access. Victim must be owned by a **different** uid, else `kill` succeeds anyway. `tools/probe-capkill-remote.sh` (needs `libcap-utils`, `setpriv`) |

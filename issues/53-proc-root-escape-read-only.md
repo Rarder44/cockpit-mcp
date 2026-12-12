@@ -65,7 +65,22 @@ only the host-process view inside the sandbox.
 
 ## Steps
 1. [x] issue written with the live findings
-2. [ ] operator picks a fix option (A/B/C)
-3. [ ] implement + measure (tools/sandbox-test.sh gains a /proc/<pid>/root probe: connect AND
-       write attempts through it must fail)
-4. [ ] live verify on the host, then complete
+2. [x] operator picked a fix option: he asked for "the same thing as the socket masking" - the
+       mount-level equivalent of hiding a socket is not showing it at all, i.e. option A
+3. [x] implemented (option A): read_only now gets `--proc /proc` (private procfs in the child pid
+       ns: only the sandbox's own processes, no /proc/<pid>/root door) with `--ro-bind /proc/sys
+       /proc/sys` on top (keeps the measured sysctl hole closed). The user tier KEEPS the ro-bound
+       host /proc: its uid cannot traverse root-owned /proc/<pid>/root entries and no host process
+       runs as the dedicated sandbox account, so the door does not exist there - and its
+       host-process view survives. Cost (accepted): read_only no longer sees host processes in ps.
+4. [x] measured, live on the host (nested bwrap inside the old sandbox, 2026-12-12):
+       - pids visible inside: 5 (was 533 host pids); /proc/1 is the sandbox's own init
+       - write via /proc/1/root/etc: REFUSED (EROFS) - was SUCCEEDED before the fix
+       - write via /proc/1/root/var/tmp: REFUSED - the exact old escape path
+       - /proc/sys write: still REFUSED (the ro-bind on top holds)
+       - read via /proc/1/root/etc/passwd: still works (read-anything is the design)
+       - the docker socket seen through the door is the PROXY (filtered, empty list), not the daemon
+5. [x] tests: test_sandbox.py assertions flipped (private /proc, host processes hidden) + escape
+       probes added; tools/sandbox-test.sh section 2 flipped + section 6 added
+6. [ ] live verify on the host after the operator updates the daemon (run_command probes again),
+       then move to completed/
