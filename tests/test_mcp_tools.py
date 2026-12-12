@@ -87,7 +87,8 @@ check("the server still works afterwards",
 print("=== tool discovery")
 status, res = rpc("tools/list")
 names = [t["name"] for t in (res or {}).get("result", {}).get("tools", [])]
-check("tools/list returns run_command", names == ["run_command"], f"got {names}")
+check("tools/list returns the three tools", names == ["run_command", "download_file", "upload_file"],
+      f"got {names}")
 tool = (res or {}).get("result", {}).get("tools", [{}])[0]
 check("the schema requires argv", tool.get("inputSchema", {}).get("required") == ["argv"])
 

@@ -42,6 +42,9 @@ external LLM  --MCP-->  daemon (systemd service)  <--unix socket--  Cockpit page
   decides on the page, with an optional typed reason that goes back to the model verbatim.
 - **A complete history.** Every command, its arguments, tier, mode, decision, exit code and output,
   searchable from the page.
+- **File transfer.** Two more MCP tools: `download_file` (any tier — the sandbox decides what is
+  readable) and `upload_file` (user/admin only; the tier's sandbox decides the folders, and
+  read_only is refused because its writable folders are ephemeral scratch). Issue 51.
 - **Per-client identity.** A token decides a client's tier and mode; the token is shown once and
   never stored.
 
@@ -111,6 +114,9 @@ Plain scripts, no framework, one feature each, stopping at the first failure.
 ```bash
 python3 tests/test_history.py         # the command is recorded with its outcome
 python3 tests/test_mcp_tools.py       # an MCP client can handshake and run a command
+python3 tests/test_file_tools.py      # the download/upload tools through the tier sandbox
+python3 tests/test_docker_ro_proxy.py # the read-only container proxies
+python3 tests/test_user_name.py       # the dedicated sandbox account resolves
 python3 tests/test_sandbox.py         # the tiers contain the command   (needs root)
 python3 tests/test_approval.py        # park, approve, reject, timeout
 python3 tests/test_control_socket.py  # the page can read the history

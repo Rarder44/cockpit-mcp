@@ -19,9 +19,10 @@ class Result:
         self.duration_ms = duration_ms
 
 
-def run(argv, cwd=None, timeout=30, tier="read_only", cfg=None, uid=None):
+def run(argv, cwd=None, timeout=30, tier="read_only", cfg=None, uid=None, stdin=None):
     """Run argv in cwd under the given tier. Never raises: a failure comes back as a Result with a
-    non-zero exit code."""
+    non-zero exit code. stdin (issue 51): optional bytes/str fed to the command - the file tools
+    carry megabytes this way, because argv cannot."""
     if not argv or not isinstance(argv, list):
         return Result(-1, f"argv must be a non-empty list, got {argv!r}", 0)
 
@@ -39,6 +40,7 @@ def run(argv, cwd=None, timeout=30, tier="read_only", cfg=None, uid=None):
             argv,
             cwd=cwd or "/",
             capture_output=True,
+            input=(stdin.encode() if isinstance(stdin, str) else stdin),
             timeout=timeout,
             # no shell: the model gives an argv, never a command line to interpret
             shell=False,

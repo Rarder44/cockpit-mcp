@@ -7,6 +7,7 @@ which is what this does - that is the fiddliest part of the transport and we sim
 PROTOCOL_VERSION is echoed back from the client when it sends one, so an older or newer client keeps
 working. If it sends nothing we answer with our own.
 """
+import base64
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -33,7 +34,60 @@ TOOLS = [{
         },
         "required": ["argv"],
     },
+}, {
+    "name": "download_file",
+    "description": (
+        "Read a file on the host and return it base64-encoded. Every tier may download; the "
+        "sandbox decides what is readable. Files above the daemon's file limit are refused."
+    ),
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "path": {"type": "string", "description": "Absolute path, e.g. /etc/hosts"},
+        },
+        "required": ["path"],
+    },
+}, {
+    "name": "upload_file",
+    "description": (
+        "Write base64-encoded content to a path on the host. Containment is the tier's: "
+        "read_only can write only its declared writable folders, user its own home, admin "
+        "anywhere. A write the tier forbids comes back as an error; nothing is bypassed."
+    ),
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "path": {"type": "string", "description": "Absolute path, e.g. /home/cockpit-mcp/notes.txt"},
+            "content_b64": {"type": "string", "description": "The whole file, base64-encoded"},
+        },
+        "required": ["path", "content_b64"],
+    },
 }]
+
+
+def download_argv(path, cap):
+    """(recorded argv, real argv, stdin) for download_file (issue 51). The size check runs INSIDE
+    the sandbox, where the tier's read permissions apply. No `--` before paths: busybox stat does
+    not accept it and the model passes absolute paths anyway."""
+    script = ('s=$(stat -c %s "$1" 2>/dev/null) || { echo "DOWNLOAD-ERROR: cannot read $1"; exit 1; }; '
+              f'[ "$s" -le {int(cap)} ] || {{ echo "DOWNLOAD-ERROR: $1 is $s bytes, the limit is {int(cap)}"; exit 1; }}; '
+              'base64 "$1"')
+    return ["download_file", path], ["/bin/sh", "-c", script, "sh", path], None
+
+
+# issue 51: uploads are an admin/user feature. The read_only tier's writable folders are
+# ephemeral scratch (a fresh tmpfs per command): an upload there would "succeed" and vanish with
+# the sandbox, which only confuses. The tier sandbox still decides the folders for the other two.
+UPLOAD_TIERS = ("user", "admin")
+
+
+def upload_argv(path, content):
+    """(recorded argv, real argv, stdin) for upload_file (issue 51). The content rides on STDIN:
+    argv cannot carry megabytes (MAX_ARG_STRLEN). The recorded argv never contains the content,
+    only its length - the history must not fill up with base64."""
+    return (["upload_file", path, f"<base64 content, {len(content)} chars>"],
+            ["/bin/sh", "-c", 'base64 -d > "$1"', "sh", path],
+            content)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -163,13 +217,42 @@ class Handler(BaseHTTPRequestHandler):
     def _handle_call(self, params, msg_id):
         name = params.get("name")
         args = params.get("arguments") or {}
-        if name != "run_command":
+        if name not in ("run_command", "download_file", "upload_file"):
             self._rpc_error(-32602, f"unknown tool: {name}", msg_id)
             return
 
-        argv = args.get("argv")
-        cwd = args.get("cwd")
         ctx = self.server.ctx
+        cwd = None
+
+        # Per tool: rec_argv (what the page and the history show), run_argv (what actually runs),
+        # stdin (issue 51: an upload carries megabytes on stdin, argv cannot).
+        if name == "run_command":
+            cwd = args.get("cwd")
+            rec_argv = run_argv = args.get("argv")
+            stdin = None
+        elif name == "download_file":
+            path = args.get("path")
+            if not isinstance(path, str) or not path:
+                self._rpc_error(-32602, "download_file needs a non-empty 'path'", msg_id)
+                return
+            rec_argv, run_argv, stdin = download_argv(path, ctx["cfg"]["file_max_bytes"])
+        else:  # upload_file
+            path = args.get("path")
+            content = args.get("content_b64")
+            if not isinstance(path, str) or not path:
+                self._rpc_error(-32602, "upload_file needs a non-empty 'path'", msg_id)
+                return
+            if not isinstance(content, str) or not content:
+                self._rpc_error(-32602, "upload_file needs a non-empty 'content_b64'", msg_id)
+                return
+            cap = ctx["cfg"]["file_max_bytes"]
+            if len(content) > cap * 4 // 3 + 100:
+                # errors are data: refuse before the sandbox even starts
+                self._rpc(200, {"content": [{"type": "text", "text": json.dumps(
+                    {"path": path, "error": f"content is larger than the {cap} byte limit"})}],
+                    "isError": True}, msg_id)
+                return
+            rec_argv, run_argv, stdin = upload_argv(path, content)
 
         # Identify first: an unauthorised call must not be recorded as if it were authorised, and
         # the row has to carry the caller's real tier and mode, not the default.
@@ -180,14 +263,24 @@ class Handler(BaseHTTPRequestHandler):
             return
         tier, mode, conn_name = ident
 
-        row_id = db.record(ctx["con"], argv, cwd, tier, mode, connection=conn_name)
+        # issue 51: the read_only gate lives here, after identity, not in the sandbox: its
+        # writable folders are ephemeral, so an upload there cannot mean what it looks like.
+        if name == "upload_file" and tier not in UPLOAD_TIERS:
+            self._rpc(200, {"content": [{"type": "text", "text": json.dumps(
+                {"path": args.get("path"), "error":
+                 f"upload_file is an admin/user feature; tier '{tier}' has no persistent folder "
+                 "to upload into"})}],
+                "isError": True}, msg_id)
+            return
+
+        row_id = db.record(ctx["con"], rec_argv, cwd, tier, mode, connection=conn_name)
         if row_id < 0:
             self._rpc_error(-32603, "cannot record the call in the history", msg_id)
             return
 
         # In approval mode nothing runs until the page answers. A rejection is a tool RESULT, not a
         # protocol error, so the model sees the operator's reason instead of a broken call.
-        decision, reason = approval.decide(ctx, row_id, argv, cwd, tier, mode)
+        decision, reason = approval.decide(ctx, row_id, rec_argv, cwd, tier, mode)
         if decision in (approval.REJECTED, approval.TIMEOUT):
             what = ("the operator did not approve this command" if decision == approval.REJECTED
                     else "not approved: nobody answered in time")
@@ -201,21 +294,36 @@ class Handler(BaseHTTPRequestHandler):
                 "isError": True}, msg_id)
             return
 
-        res = executor.run(argv, cwd=cwd, timeout=ctx["cfg"]["command_timeout_sec"],
-                           tier=tier, cfg=ctx["cfg"], uid=ctx["cfg"].get("user_uid"))
+        res = executor.run(run_argv, cwd=cwd, timeout=ctx["cfg"]["command_timeout_sec"],
+                           tier=tier, cfg=ctx["cfg"], uid=ctx["cfg"].get("user_uid"), stdin=stdin)
         db.finish(ctx["con"], row_id, res.exit_code, res.output, res.duration_ms,
                   ctx["cfg"]["max_output_bytes"], approval=decision)
         # issue 39: the command has run; push the finished row to the page instead of waiting for
         # a manual reload. "resolved" fired at decision time, BEFORE this ran.
         control.broadcast({"event": "done", "id": row_id})
 
-        payload = {
-            "exit_code": res.exit_code,
-            "duration_ms": res.duration_ms,
-            "output": res.output,
-            "call_id": row_id,
-            "tier": tier,
-        }
+        if name == "download_file":
+            # the script printed the file as base64 on success; anything else is the error text
+            if res.exit_code == 0:
+                payload = {"path": path, "size": len(base64.b64decode(res.output)),
+                           "content_b64": res.output, "call_id": row_id, "tier": tier}
+            else:
+                payload = {"path": path, "error": res.output, "call_id": row_id, "tier": tier}
+        elif name == "upload_file":
+            if res.exit_code == 0:
+                msg = f"wrote {len(base64.b64decode(content))} bytes to {path}"
+            else:
+                msg = res.output
+            payload = {"path": path, "exit_code": res.exit_code, "message": msg,
+                       "call_id": row_id, "tier": tier}
+        else:
+            payload = {
+                "exit_code": res.exit_code,
+                "duration_ms": res.duration_ms,
+                "output": res.output,
+                "call_id": row_id,
+                "tier": tier,
+            }
         # isError is part of the tool result contract: a failed command is a result, not a protocol
         # error, so the model sees the message instead of the call blowing up.
         self._rpc(200, {"content": [{"type": "text",

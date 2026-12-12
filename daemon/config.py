@@ -51,6 +51,9 @@ def load(path=None):
     cfg["command_timeout_sec"] = get("limits", "command_timeout_sec", int)
     cfg["max_output_bytes"] = get("limits", "max_output_bytes", int)
     cfg["approval_timeout_sec"] = get("limits", "approval_timeout_sec", int)
+    # file_max_bytes is new (issue 51), so an older config.ini keeps working: default, not assert.
+    cfg["file_max_bytes"] = get("limits", "file_max_bytes", int) \
+        if cp.has_option("limits", "file_max_bytes") else 5242880
     cfg["default_tier"] = get("tiers", "default_tier", str, TIERS)
     cfg["default_mode"] = get("tiers", "default_mode", str, MODES)
     cfg["writable_paths"] = get("tiers", "writable_paths", str).split(",")
