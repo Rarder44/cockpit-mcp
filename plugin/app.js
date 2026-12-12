@@ -206,7 +206,7 @@ function renderUpdate() {
         // Issue 50: dopo un install riuscito i file del plugin nuovi sono a disco ma la pagina
         // carica li' il vecchio codice: il pulsante diventa l'invito a ricaricare, grande e blu
         // con il punto esclamativo. Un click ricarica la pagina e il plugin aggiornato si carica.
-        btn.innerHTML = '<span class="upd-reload-bang">!</span> Reload';
+        btn.innerHTML = 'Reload<span class="upd-reload-bang">!</span>';
         btn.className = "btn btn-ver upd-new upd-reload";
         title = "The update is installed — reload the page to load the new version";
     } else if (installing) {
