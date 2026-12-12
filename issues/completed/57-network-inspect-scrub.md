@@ -29,3 +29,9 @@ carries no container info and stays unconditional, as always.
 Code + tests done (proxy 46/46, 8 new; filter 65/65 unchanged). Live verification pending the
 daemon update, shared with issue 56: once the daemon runs both fixes, the two-service Compose
 should come up fully (inspect -> network -> both containers) with the checkbox on.
+
+## Verified live (daemon updated)
+The two-service Compose came up fully: network pc_default created, pc-web-1 + pc-db-1 created
+and started, both "Up", both on the shared pc_default network (grouped), both visible in the
+filtered list (page view), zero refusals in the log, disk count 21 -> 23. Issues 56 + 57 together
+make Docker Compose work under the create/pull checkbox.

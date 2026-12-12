@@ -35,3 +35,7 @@ with the checkbox on both containers should come up; with it off Compose dies at
 Live verification of this issue was interrupted by issue 57 (compose's next step, network
 inspect). Both fixes ride in one daemon update; the two-service Compose test verifies them
 together.
+
+## Verified live (daemon updated)
+With the checkbox on: image inspect passes, Compose runs past its first step. (Full Compose
+verification completed together with issue 57 - see below.)
