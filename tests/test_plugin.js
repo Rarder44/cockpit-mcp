@@ -414,6 +414,40 @@ console.log("=== a dead daemon is reported, and offers to fix it");
           sandbox.polTimer === null && intervals[intervals.length - 1] === null,
           (sandbox.polTimer, intervals[intervals.length - 1]));
 
+    console.log("=== the read-write (admin) tier hides the whole Docker block (issue 59)");
+    var fireTier = function () {
+        (get("set-tier").listeners.change || []).forEach(function (f) { f({}); });
+    };
+    // docker ON at a sandboxed tier: the block is visible and the poll runs
+    get("set-docker").checked = true;
+    get("set-tier").value = "read_only";
+    fireTier();
+    check("read_only + docker on: the Docker block is visible",
+          get("docker-set").hidden === false && get("docker-section").hidden === false);
+    check("read_only + docker on: the poll is armed", sandbox.polTimer !== null);
+    // switch to read-write (admin): the whole block hides, even with docker checked
+    get("set-tier").value = "admin";
+    fireTier();
+    check("read-write tier: the Docker block (checkbox + danger line) is hidden",
+          get("docker-set").hidden === true);
+    check("read-write tier: the policy section is hidden too",
+          get("docker-section").hidden === true);
+    check("read-write tier: the checkbox state is kept (still checked)",
+          get("set-docker").checked === true);
+    check("read-write tier: the poll is stopped while the block is hidden",
+          sandbox.polTimer === null);
+    // switch back to a sandboxed tier: the block reappears with its state, poll re-arms
+    get("set-tier").value = "read_only";
+    fireTier();
+    check("back to read_only: the Docker block is visible again",
+          get("docker-set").hidden === false && get("docker-section").hidden === false);
+    check("back to read_only: the danger line shows (docker still on)",
+          get("docker-warn").hidden === false);
+    check("back to read_only: the poll re-arms", sandbox.polTimer !== null);
+    // leave docker off, as the rest of the suite expects
+    get("set-docker").checked = false;
+    (get("set-docker").listeners.change || []).forEach(function (f) { f({}); });
+
     console.log("=== the refresh button (issue 54): re-fetch, purely display");
     clearSent();
     (get("pol-refresh").listeners.click || []).forEach(function (f) { f({}); });

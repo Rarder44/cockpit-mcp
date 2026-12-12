@@ -179,6 +179,19 @@ function sendSettings() {
            expose_container_sockets: $("set-docker").checked });
 }
 
+// Issue 59: the single source of truth for the Docker/Podman block's visibility. At the
+// read-write (admin) tier the whole block hides - the admin tier has no containment (sandbox.py
+// returns before any socket mask), so the switch is bypassed and showing it would be a lie. At
+// the sandboxed tiers it follows the checkbox exactly as before. The checkbox STATE is kept
+// while hidden, so flipping back restores the operator's previous choice.
+function syncDockerUi() {
+    var admin = $("set-tier").value === "admin";
+    var docker = $("set-docker").checked;
+    $("docker-set").hidden = admin;                 // the whole checkbox + danger-line block
+    $("docker-warn").hidden = !docker;              // danger line (lives inside the block above)
+    $("docker-section").hidden = admin || !docker;  // policy section
+}
+
 function load() {
     send({ cmd: "recent", limit: 100 });
 }
@@ -367,11 +380,11 @@ function onLine(text) {
             $("set-tier").value = msg.tier;
             $("set-mode").value = msg.mode;
             // Docker/Podman switch (issue 27): the danger line shows only when it is on.
-            var docker = !!msg.expose_container_sockets;
-            $("set-docker").checked = docker;
-            $("docker-warn").hidden = !docker;
-            // issue 52 UI: the policy section lives under the switch; it needs the live list
-            $("docker-section").hidden = !docker;
+            // Issue 59: the whole block hides at the read-write (admin) tier, where the switch
+            // is bypassed anyway - visibility is synced with the tier too.
+            $("set-docker").checked = !!msg.expose_container_sockets;
+            syncDockerUi();
+            var docker = $("set-docker").checked && $("set-tier").value !== "admin";
             if (docker) {
                 send({ cmd: "container_policy" });
                 send({ cmd: "container_list" });
@@ -763,13 +776,25 @@ function attachEvents() {
     });
 
     // tier/mode are system settings: a change is sent and persisted by the daemon at once.
-    $("set-tier").addEventListener("change", sendSettings);
+    $("set-tier").addEventListener("change", function () {
+        // Issue 59: the read-write (admin) tier hides the whole Docker block (the switch is
+        // bypassed there); the sandboxed tiers restore it. Re-arm the live list + poll when the
+        // block reappears, stop the poll when it hides.
+        syncDockerUi();
+        if ($("set-tier").value !== "admin" && $("set-docker").checked) {
+            send({ cmd: "container_policy" });
+            send({ cmd: "container_list" });
+            startPol();
+        } else {
+            stopPol();
+        }
+        sendSettings();
+    });
     $("set-mode").addEventListener("change", sendSettings);
 
     // The Docker/Podman switch (issue 27): show/hide the danger line at once, then persist.
     $("set-docker").addEventListener("change", function () {
-        $("docker-warn").hidden = !$("set-docker").checked;
-        $("docker-section").hidden = !$("set-docker").checked;
+        syncDockerUi();   // issue 59: single source of truth for the block's visibility
         // issue 52 UI: the policy needs the live list and the saved decisions
         if ($("set-docker").checked) {
             send({ cmd: "container_policy" });
