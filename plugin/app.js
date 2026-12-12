@@ -560,7 +560,9 @@ function renderConns() {
 // ===== the system container policy (issue 52 UI) =====
 // The live containers, grouped by compose project, one dropdown each (hidden / read /
 // read-write), plus an "apply to all" shortcut. A decision is saved the moment it changes;
-// unmarked containers default to "read", which is what the switch alone gave before.
+// containers with NO saved decision show read-write selected, because that is what they
+// ARE: the operator's rule (issue 54) - no decision = full rights. The GUI never gates
+// enforcement: the daemon decides at the proxy, immediately, with or without this page.
 function renderPol() {
     $("pol-create").checked = !!pol.create;
     var groups = {};
@@ -574,7 +576,7 @@ function renderPol() {
     Object.keys(groups).sort().forEach(function (g) {
         if (g) html += '<div class="pol-group">' + esc(g) + "</div>";
         groups[g].forEach(function (c) {
-            var val = pol.decisions[c.id] || "read";
+            var val = pol.decisions[c.id] || "rw";
             var nm = (c.names && c.names[0]) || c.id.slice(0, 12);
             // plain for now: polMarquee() below measures and turns the overflowing ones into
             // marquees, so the decision is made on real pixels, not a character guess
@@ -752,6 +754,13 @@ function attachEvents() {
     $("pol-create").addEventListener("change", function () {
         pol.create = $("pol-create").checked;
         savePol();
+    });
+    // issue 54: refresh the live list - the model may have created containers since the last
+    // fetch. Purely display: the daemon's default (no decision = read-write) needs no GUI
+    // round-trip, so a missed refresh can never leave a container uncontrolled.
+    $("pol-refresh").addEventListener("click", function () {
+        send({ cmd: "container_policy" });
+        send({ cmd: "container_list" });
     });
     $("pol-list").addEventListener("change", function (e) {
         var sel = e.target;

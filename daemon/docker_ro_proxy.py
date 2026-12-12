@@ -91,7 +91,8 @@ class ContainerFilter:
     of containers comes from the real daemon's containers/json?all=1, cached MAP_TTL seconds.
     """
 
-    def __init__(self, api, target, read_list, write_list, can_create, allowed, hidden=None):
+    def __init__(self, api, target, read_list, write_list, can_create, allowed, hidden=None,
+                 ro=None, default_rw=False):
         self.api = api
         self.target = target
         self.allowed = allowed     # the API's read allowlist: reads stay inside it, even filtered
@@ -102,6 +103,13 @@ class ContainerFilter:
         # issue 52 UI: full container ids the operator marked HIDDEN on the page. They win over
         # everything: not visible, not writable, gone from the containers/json rewrite.
         self.hidden = set(hidden or ())
+        # issue 54 (the operator's rule): the SYSTEM policy's default is read-write - a container
+        # with no saved decision is fully operable, right after creation and forever. "ro" holds
+        # the explicit read decisions (visible, not writable); they win over the default, and
+        # hidden wins over everything. Per-connection filters keep the restrictive default
+        # (default_rw=False): their lists are opt-in by design.
+        self.ro = _entries(ro or ())
+        self.default_rw = bool(default_rw)
         self._map = None
         self._map_at = 0.0
         self._api_ver = None      # the daemon's min API version, negotiated once (see _list_path)
@@ -218,6 +226,10 @@ class ContainerFilter:
         full_id, names, projects = r
         if full_id in self.created_ids:
             return True   # created through this proxy: name/short/full id all resolve to it
+        if self._match(self.ro, full_id, names, projects):
+            return False  # an explicit read decision: visible, not writable
+        if self.default_rw:
+            return True   # the operator's rule: no decision = read-write
         if not self.write:
             return False
         return self._match(self.write, full_id, names, projects)
@@ -710,17 +722,22 @@ def apply_policy(policy):
     """(Re)build the filter of the SHARED proxies from the system container policy: the page's
     Docker section, per-container hidden/read/read-write decisions + the create flag. The
     decisions are keyed by full container id; "rw" entries go to the write list as ids, which
-    _match() accepts. Connections with their own lists (issue 52) are unaffected: their proxies
-    carry their own filter."""
+    _match() accepts. Issue 54: the default is read-write (default_rw=True) - a container with no
+    decision is fully operable; explicit read/hidden decisions win. Connections with their own
+    lists (issue 52) are unaffected: their proxies carry their own filter."""
     decisions = (policy or {}).get("decisions") or {}
     hidden = [cid for cid, d in decisions.items() if d == "hidden"]
+    ro = [cid for cid, d in decisions.items() if d == "read"]
     write = [cid for cid, d in decisions.items() if d == "rw"]
     create = bool((policy or {}).get("create"))
     for api, p in list(_SHARED.items()):
         target = PODMAN_SOCK if api == "podman" else TARGET_SOCK
         allowed = PODMAN_ALLOWED_PATH if api == "podman" else ALLOWED_PATH
         old = p.filter
-        p.filter = ContainerFilter(api, target, "", write, create, allowed, hidden=hidden)
+        # issue 54: the system policy's default is read-write; explicit read/hidden decisions win,
+        # the rw list is kept for compatibility (it matches the default anyway)
+        p.filter = ContainerFilter(api, target, "", write, create, allowed, hidden=hidden,
+                                   ro=ro, default_rw=True)
         if old is not None:
             # a policy edit must not revoke the rights of containers the model already created
             # this session - the operator's rule is that they are usable right away

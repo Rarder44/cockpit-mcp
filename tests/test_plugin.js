@@ -351,6 +351,10 @@ console.log("=== a dead daemon is reported, and offers to fix it");
     check("the create checkbox reflects the policy", get("pol-create").checked === true);
     check("the saved decision shows as selected",
           /value="rw" selected/.test(get("pol-list").innerHTML), get("pol-list").innerHTML);
+    var webSel = (get("pol-list").innerHTML.match(/data-cid="idweb"[\s\S]*?<\/select>/) || [""])[0];
+    check("a container with NO decision shows read-write selected (issue 54 default)",
+          /value="rw" selected/.test(webSel) && !/value="read" selected/.test(webSel)
+          && !/value="hidden" selected/.test(webSel), webSel);
 
     // apply to all: every listed container gets the chosen value, in one save
     clearSent();
@@ -369,6 +373,13 @@ console.log("=== a dead daemon is reported, and offers to fix it");
     polSave = sent.filter(function (m) { return m.cmd === "set_container_policy"; }).pop();
     check("a dropdown change saves that one decision",
           polSave && polSave.policy.decisions.idweb === "read", polSave);
+
+    console.log("=== the refresh button (issue 54): re-fetch, purely display");
+    clearSent();
+    (get("pol-refresh").listeners.click || []).forEach(function (f) { f({}); });
+    check("refresh asks for the policy and the live list",
+          sent.some(function (m) { return m.cmd === "container_policy"; })
+          && sent.some(function (m) { return m.cmd === "container_list"; }), sent);
 
     console.log("\nSUMMARY: " + passed + " passed, " + failed + " failed");
     process.exit(0);

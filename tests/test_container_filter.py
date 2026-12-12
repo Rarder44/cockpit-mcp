@@ -332,10 +332,40 @@ try:
           "newcontainer99" in shared_p.filter.created_ids, shared_p.filter.created_ids)
     check("and rebuilds the filter from the policy", shared_p.filter.can_create is True,
           shared_p.filter.can_create)
+    docker_ro_proxy.apply_policy({"create": 1,
+                                  "decisions": {"a1": "hidden", "r1": "read", "w1": "rw"}})
+    f54 = shared_p.filter
+    check("issue 54: hidden/read land in their sets, rw stays a list, default_rw is on",
+          f54.hidden == {"a1"} and f54.ro == ["r1"] and f54.write == ["w1"]
+          and f54.default_rw is True, (f54.hidden, f54.ro, f54.write))
 finally:
     docker_ro_proxy._SHARED.clear()
     docker_ro_proxy._SHARED.update(saved_shared)
     shared_p.close()
+
+print("=== issue 54: the system policy's default is read-write")
+# The operator's rule: a container with no saved decision is fully operable (right after
+# creation and forever); an explicit read or hidden decision wins; the GUI is never part of
+# enforcement. Per-connection filters keep their restrictive default - the rule is the
+# SYSTEM policy's.
+NEUTRAL_ID = "dddd4444" + "0" * 56
+CONTAINERS.append({"Id": NEUTRAL_ID, "Names": ["/neutral"], "Labels": {}})
+try:
+    f54u = docker_ro_proxy.ContainerFilter("docker", fake_sock, "", [], 1,
+                                           docker_ro_proxy.ALLOWED_PATH,
+                                           hidden=[DB_ID], ro=[WEB_ID], default_rw=True)
+    check("no decision = writable (the operator's default)", f54u.write_ok(NEUTRAL_ID), NEUTRAL_ID)
+    check("reads work on it too", f54u.read_ok(NEUTRAL_ID), NEUTRAL_ID)
+    check("an explicit read decision blocks writes", not f54u.write_ok(WEB_ID), WEB_ID)
+    check("...but the container stays readable", f54u.read_ok(WEB_ID), WEB_ID)
+    check("a hidden decision blocks both",
+          not f54u.write_ok(DB_ID) and not f54u.read_ok(DB_ID), DB_ID)
+    f54p = docker_ro_proxy.ContainerFilter("docker", fake_sock, "", [], 0,
+                                           docker_ro_proxy.ALLOWED_PATH)
+    check("per-connection filters keep the restrictive default", not f54p.write_ok(NEUTRAL_ID),
+          NEUTRAL_ID)
+finally:
+    CONTAINERS.pop()
 
 # ===== the system policy (issue 52 UI): hidden / read-write per container =====
 print("=== the system policy: hidden disappears, rw is writable")

@@ -50,7 +50,11 @@ external LLM  --MCP-->  daemon (systemd service)  <--unix socket--  Cockpit page
   containers that already existed are held to the lists. The page controls this through the
   Docker/Podman policy section (per-container hidden / read / read-write + the create flag);
   the per-token mechanism stays on the daemon side for CLI use, with no page UI (the operator
-  does not want per-client names).
+  does not want per-client names). The SYSTEM policy (the page's) has one more rule (issue 54):
+  a container with NO saved decision is read-write — that is the standard, right after creation
+  and forever; an explicit read or hidden decision wins from the moment it is set. Enforcement
+  lives in the daemon alone; the page only displays and records decisions (a refresh button
+  re-fetches the list, but nothing about rights waits for it).
 - **Two execution modes.** `auto` runs commands immediately. `approval` parks each one until a human
   decides on the page, with an optional typed reason that goes back to the model verbatim.
 - **A complete history.** Every command, its arguments, tier, mode, decision, exit code and output,

@@ -304,6 +304,7 @@ details.card summary h2 { font-size: .95rem; margin: 0; }
              align-items: center; gap: .5rem; margin-bottom: .3rem; }
 .pol-title .pol-all { font-weight: 400; color: var(--ink-soft); font-size: .74rem;
                       display: flex; gap: .3rem; align-items: center; }
+.pol-title .pol-refresh { padding: .05rem .45rem; font-size: .68rem; font-weight: 400; }
 .pol-box .hint { padding: 0; }
 .pol-list { max-height: 14rem; overflow: auto; margin-top: .3rem; }
 /* the name gets a fixed share of the row, the dropdown the rest (62/38: the operator asked
