@@ -65,7 +65,7 @@ body {
    leaves a margin on the right, where the panel lives. Below 64rem the panel falls back to a
    static strip above the content. */
 .side-menu {
-    position: fixed; top: 4rem; right: .7rem; width: 12rem; z-index: 20;
+    position: fixed; top: 4rem; right: .7rem; width: 18.25rem; z-index: 20;  /* was 12rem: widened ~100px (operator) */
     display: flex; flex-direction: column; gap: .3rem; padding: 0 0 .7rem;
 }
 .side-menu .set { display: flex; flex-direction: row; align-items: center; gap: .4rem;
@@ -145,8 +145,9 @@ body {
 
 /* ===== Layout ===== */
 
-main { margin: .8rem 13.5rem 0 1rem;   /* the right margin IS the border area where the
-       fixed .side-menu lives (issue 31): the table stays full width like the Monlog page. */
+main { margin: .8rem 19.75rem 0 1rem;   /* the right margin IS the border area where the
+       fixed .side-menu lives (issue 31): the table stays full width like the Monlog page.
+       19.75rem clears the widened 18.25rem panel plus a gap. */
        display: flex; flex-direction: column; gap: .9rem; }
 @media (max-width: 64rem) { main { margin-right: 1rem; } }
 
@@ -305,10 +306,19 @@ details.card summary h2 { font-size: .95rem; margin: 0; }
                       display: flex; gap: .3rem; align-items: center; }
 .pol-box .hint { padding: 0; }
 .pol-list { max-height: 14rem; overflow: auto; margin-top: .3rem; }
-.pol-row { display: flex; justify-content: space-between; align-items: center; gap: .5rem;
-           padding: .15rem 0; }
+.pol-row { display: flex; align-items: center; gap: .4rem; padding: .15rem 0; }
 .pol-group { font-size: .72rem; font-weight: 600; color: var(--ink-soft);
              border-top: 1px dashed var(--line); margin-top: .3rem; padding-top: .25rem; }
-.pol-name { font-family: var(--mono); font-size: .78rem; overflow: hidden;
-            text-overflow: ellipsis; white-space: nowrap; }
-.pol-sel { font-size: .74rem; padding: .1rem .2rem; }
+/* the name gets a fixed 3/4 of the row; the dropdown the remaining 1/4. A name too long for
+   its box is not truncated: it scrolls as a marquee (two copies of the text, shifted by half,
+   so the loop is seamless) - the class is applied by app.js when the name is long. */
+.pol-name { flex: 0 1 75%; min-width: 0; font-family: var(--mono); font-size: .78rem;
+            overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.pol-name.scroll { text-overflow: clip; }
+.pol-name .track { display: inline-block; white-space: nowrap; will-change: transform; }
+.pol-name.scroll .track {
+    animation-name: pol-marquee; animation-timing-function: linear; animation-iteration-count: infinite;
+}
+@keyframes pol-marquee { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+.pol-sel { flex: 0 0 25%; min-width: 0; box-sizing: border-box; width: 100%;
+           font-size: .72rem; padding: .1rem .15rem; }

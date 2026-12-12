@@ -575,8 +575,20 @@ function renderPol() {
         if (g) html += '<div class="pol-group">' + esc(g) + "</div>";
         groups[g].forEach(function (c) {
             var val = pol.decisions[c.id] || "read";
-            html += '<div class="pol-row"><span class="pol-name" title="' + esc(c.id) + '">'
-                 +  esc((c.names && c.names[0]) || c.id.slice(0, 12)) + "</span>"
+            var nm = (c.names && c.names[0]) || c.id.slice(0, 12);
+            var nameCell;
+            if (nm.length > 24) {
+                // too long for the 3/4 box: a seamless marquee instead of an ellipsis. The
+                // text is rendered twice and shifted by half, so the loop never shows a seam;
+                // the duration scales with the length so the speed feels the same.
+                var dur = Math.max(6, Math.round(nm.length * 0.3));
+                nameCell = '<span class="pol-name scroll" title="' + esc(nm) + '">'
+                    + '<span class="track" style="animation-duration:' + dur + 's">'
+                    + esc(nm) + "&nbsp;&nbsp;&nbsp;" + esc(nm) + "&nbsp;&nbsp;&nbsp;</span></span>";
+            } else {
+                nameCell = '<span class="pol-name" title="' + esc(nm) + '">' + esc(nm) + "</span>";
+            }
+            html += '<div class="pol-row">' + nameCell
                  +  '<select class="pol-sel" data-cid="' + esc(c.id) + '">'
                  +  ["hidden", "read", "rw"].map(function (v) {
                         return '<option value="' + v + '"' + (v === val ? " selected" : "") + '>'

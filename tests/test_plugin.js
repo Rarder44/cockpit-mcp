@@ -316,13 +316,21 @@ console.log("=== a dead daemon is reported, and offers to fix it");
           /no socket at/.test(get("pol-list").innerHTML), get("pol-list").innerHTML);
     fire("message", JSON.stringify({ ok: true, kind: "container_list", containers: {
         docker: [ { id: "idweb", names: ["web"], project: "stack" },
-                  { id: "iddb", names: ["db"], project: "" } ],
+                  { id: "iddb", names: ["db"], project: "" },
+                  { id: "idlong", names: ["a-very-long-compose-service-name-01"], project: "" } ],
         podman: [] } }));
     fire("message", JSON.stringify({ ok: true, kind: "container_policy",
                                      policy: { create: true, decisions: { iddb: "rw" } } }));
     check("the containers render, grouped by project",
           /stack/.test(get("pol-list").innerHTML) && /web/.test(get("pol-list").innerHTML)
           && /db/.test(get("pol-list").innerHTML), get("pol-list").innerHTML);
+    // a name too long for the fixed box scrolls as a marquee instead of truncating
+    check("the long name gets the scrolling marquee, twice over",
+          /pol-name scroll/.test(get("pol-list").innerHTML)
+          && (get("pol-list").innerHTML.match(/a-very-long-compose-service-name-01/g) || []).length === 3,
+          get("pol-list").innerHTML);   // 3 = the title plus the two copies of the track
+    check("the short names stay plain", /<span class="pol-name" title="web">/.test(get("pol-list").innerHTML),
+          get("pol-list").innerHTML);
     check("the create checkbox reflects the policy", get("pol-create").checked === true);
     check("the saved decision shows as selected",
           /value="rw" selected/.test(get("pol-list").innerHTML), get("pol-list").innerHTML);
