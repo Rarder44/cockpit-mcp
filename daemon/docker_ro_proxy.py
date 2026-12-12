@@ -115,7 +115,9 @@ class ContainerFilter:
         # a container, so the ids we saw being created under an allowed one are remembered here.
         self.exec_ids = set()
         # containers created through the create privilege: lifecycle ops on THEM must work, and
-        # they are readable (a just-created container is nobody else's).
+        # they are readable (a just-created container is nobody else's). Matched by the RESOLVED
+        # full id, so name and short id work too (live bug: exec by name 404'd on the model's own
+        # container because only the exact full id was checked).
         self.created_ids = set()
 
     # ===== the container map =====
@@ -189,35 +191,35 @@ class ContainerFilter:
         return "listed", r
 
     def read_ok(self, cid):
-        if cid in self.created_ids:
-            return True
         state, r = self._status(cid)
         if state == "hidden":
             return False
         if state == "new":
-            return True   # appeared after the filter started: full access by default
+            return True   # appeared after the baseline: full access by default
         if not self.read:
             return True   # no read filter: everything is visible (write-only connections)
         if state == "unknown":
             return False  # the map is unreachable: fail closed, as before
         full_id, names, projects = r
+        if full_id in self.created_ids:
+            return True   # created through this proxy: any form resolves to the full id
         # write implies read: the operator may list a container as writable only
         return (self._match(self.read, full_id, names, projects)
                 or self._match(self.write, full_id, names, projects))
 
     def write_ok(self, cid):
-        if cid in self.created_ids:
-            return True
         state, r = self._status(cid)
         if state == "hidden":
             return False
         if state == "new":
-            return True   # appeared after the filter started: full access by default
+            return True   # appeared after the baseline: full access by default
         if state == "unknown":
             return False  # the map is unreachable: fail closed
+        full_id, names, projects = r
+        if full_id in self.created_ids:
+            return True   # created through this proxy: name/short/full id all resolve to it
         if not self.write:
             return False
-        full_id, names, projects = r
         return self._match(self.write, full_id, names, projects)
 
     def filter_list(self, body):
@@ -664,6 +666,8 @@ def sock_for(cfg, api, conn=None):
                   file=sys.stderr)
             return None
         _PER_CONN[key] = p
+        # pin the baseline now, not at the first request (see _warm_baseline)
+        _warm_baseline(p.filter)
         print(f"[{api}-ro] per-connection proxy for '{conn.get('name')}' on {p.path}")
         return p.path
 
@@ -681,6 +685,19 @@ def close_for_connection(conn_id):
 _SHARED = {}          # api -> the shared Proxy, set by serve()/serve_podman()
 
 
+def _warm_baseline(filt):
+    """Pin the "existed already" baseline NOW (live bug, 2026-12-12): the baseline is captured on
+    the first map call, and when that happens late - after the model already created its container
+    - the new one counts as pre-existing and loses its full access (measured: the operator's
+    create test 404'd on its own container). Warming at filter build time (daemon start, policy
+    change, per-connection creation) makes "new" mean what the operator meant. Best effort in a
+    thread: a dead daemon simply leaves the baseline to the lazy path. Returns the thread so a
+    test can join it."""
+    t = threading.Thread(target=filt.container_map, daemon=True)
+    t.start()
+    return t
+
+
 def apply_policy(policy):
     """(Re)build the filter of the SHARED proxies from the system container policy: the page's
     Docker section, per-container hidden/read/read-write decisions + the create flag. The
@@ -694,7 +711,13 @@ def apply_policy(policy):
     for api, p in list(_SHARED.items()):
         target = PODMAN_SOCK if api == "podman" else TARGET_SOCK
         allowed = PODMAN_ALLOWED_PATH if api == "podman" else ALLOWED_PATH
+        old = p.filter
         p.filter = ContainerFilter(api, target, "", write, create, allowed, hidden=hidden)
+        if old is not None:
+            # a policy edit must not revoke the rights of containers the model already created
+            # this session - the operator's rule is that they are usable right away
+            p.filter.created_ids = set(old.created_ids)
+        _warm_baseline(p.filter)
 
 
 def list_containers(docker_sock=TARGET_SOCK, podman_sock=PODMAN_SOCK):

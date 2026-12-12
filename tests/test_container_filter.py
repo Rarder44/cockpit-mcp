@@ -275,6 +275,63 @@ check("the pre-existing unlisted container is still 404", b"404" in r, r[:120])
 np_.close()
 CONTAINERS.pop()
 
+# ===== the live bug of 2026-12-12: a created container that the baseline already counts =====
+print("=== a created container keeps its rights even when the baseline counts it as pre-existing")
+# Measured on the host: the operator's create test created its container, then every op on it
+# answered 404 - the filter's first map call happened AFTER the creation, so the baseline
+# included the new container, and with an empty write list it fell through to "not listed".
+# Two fixes: created_ids matches the RESOLVED full id (name and short id resolve to it), and
+# the baseline is pinned when the filter is built (see _warm_baseline in the daemon).
+sp, sfilter = filtered_proxy(tmp, "latebase", write="web-app", can_create=1)
+r = talk(sp.path, REQ("POST", "/v1.41/containers/create"))
+check("the create flow remembers the id", "newcontainer99" in sfilter.created_ids,
+      sfilter.created_ids)
+# simulate the late baseline: the map (and the baseline) now include the created container
+CONTAINERS.append({"Id": "newcontainer99", "Names": ["/probe-1"], "Labels": {}})
+sfilter._baseline = {WEB_ID, DB_ID, "newcontainer99"}
+sfilter._map_at = 0.0    # expire the cache so the map includes the new container
+try:
+    r = talk(sp.path, REQ("POST", "/v1.41/containers/probe-1/start"))
+    check("lifecycle by NAME works although the baseline counts it as pre-existing",
+          b"200" in r, r[:120])
+    r = talk(sp.path, REQ("POST", "/v1.41/containers/newcontain/start"))
+    check("lifecycle by SHORT ID works too", b"200" in r, r[:120])
+    r = talk(sp.path, REQ("POST", "/v1.41/containers/newcontainer99/exec"))
+    check("exec by FULL ID works too", b"200" in r, r[:120])
+    sfilter.hidden.add("newcontainer99")
+    r = talk(sp.path, REQ("POST", "/v1.41/containers/probe-1/stop"))
+    check("a HIDDEN decision still beats the created-container rights", b"404" in r, r[:120])
+finally:
+    CONTAINERS.pop()
+    sp.close()
+
+print("=== the baseline is pinned when the filter is built, not at the first request")
+wf = docker_ro_proxy.ContainerFilter("docker", fake_sock, "", "", 0,
+                                     docker_ro_proxy.ALLOWED_PATH)
+t = docker_ro_proxy._warm_baseline(wf)
+t.join(3)
+check("container_map pinned the baseline without any request", wf._baseline == {WEB_ID, DB_ID},
+      wf._baseline)
+
+print("=== a policy edit does not revoke the model's created-container rights")
+shared_p = docker_ro_proxy.Proxy(os.path.join(tmp, "docker-ro-shared.sock"), target=fake_sock,
+                                 name="docker-shared", filt=None)
+shared_p.filter = docker_ro_proxy.ContainerFilter("docker", fake_sock, "", "", 0,
+                                                  docker_ro_proxy.ALLOWED_PATH)
+shared_p.filter.created_ids.add("newcontainer99")
+saved_shared = dict(docker_ro_proxy._SHARED)
+docker_ro_proxy._SHARED["docker"] = shared_p
+try:
+    docker_ro_proxy.apply_policy({"create": 1})
+    check("the policy edit carries the created ids over",
+          "newcontainer99" in shared_p.filter.created_ids, shared_p.filter.created_ids)
+    check("and rebuilds the filter from the policy", shared_p.filter.can_create is True,
+          shared_p.filter.can_create)
+finally:
+    docker_ro_proxy._SHARED.clear()
+    docker_ro_proxy._SHARED.update(saved_shared)
+    shared_p.close()
+
 # ===== the system policy (issue 52 UI): hidden / read-write per container =====
 print("=== the system policy: hidden disappears, rw is writable")
 hfilter = docker_ro_proxy.ContainerFilter("docker", fake_sock, "", [WEB_ID], False,
