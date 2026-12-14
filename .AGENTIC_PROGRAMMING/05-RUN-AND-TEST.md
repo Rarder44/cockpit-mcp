@@ -52,11 +52,13 @@ tools/remote-sandbox-test.sh                        # against the target contain
 tools/remote-run-tests.sh tests/test_sandbox.py     # pytest-style suite, as root, on the target
 ```
 
-`tools/remote-run-tests.sh` copies daemon/ tests/ plugin/ to the target and runs each test as root
-(it `apk add`s bwrap/capsh/setpriv if missing). It needs `sshpass`; if it is not in PATH the script
-falls back to `/tmp/bwrapdl/root/usr/bin/sshpass`. Note: the runner only special-cases `*.js` and
-runs everything else with `python3`, so the two `*.sh` tests (`test_daemon_install.sh`,
-`test_generate_install.sh`) error with a Python SyntaxError there — run those with `bash`, not here.
+`tools/remote-run-tests.sh` copies daemon/ tests/ plugin/ tools/ (minus `tools/remote.env`, the
+credentials) and config-DEFAULT.ini to the target and runs each test as root (it `apk add`s
+bwrap/capsh/setpriv if missing). It needs `sshpass`; if it is not in PATH the script falls back to
+`/tmp/bwrapdl/root/usr/bin/sshpass`. Issue 65: the default full run (no args) used to feed the two
+`*.sh` tests to `python3` (SyntaxError, OVERALL "failed" even when everything passed) and never
+synced `tools/` (test_generate_install.sh needs `tools/generate_install.sh` there); both fixed —
+`*.sh` now runs with `bash`, and the full default run is green.
 
 `tests/test_sandbox.py` also carries the issue-27 check: with the Docker/Podman switch off the
 runtime socket is hidden from the sandbox (`test -S` fails inside), and on it is visible. It stats

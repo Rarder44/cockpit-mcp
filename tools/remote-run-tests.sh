@@ -29,7 +29,7 @@ else
     rsh() { python3 "$(dirname "$0")/ssh-run.py" "$@" 2>&1; }
     sync_files() {
         local b64 i
-        b64=$(tar czf - -C "$HERE" daemon tests plugin config-DEFAULT.ini | base64 -w0)
+        b64=$(tar czf - -C "$HERE" --exclude=tools/remote.env daemon tests plugin tools config-DEFAULT.ini | base64 -w0)
         rsh "rm -rf $REMOTE && mkdir -p $REMOTE && : > /tmp/cockpit-mcp-sync.b64" >/dev/null
         for ((i=0; i<${#b64}; i+=60000)); do
             rsh "printf '%s' '${b64:i:60000}' >> /tmp/cockpit-mcp-sync.b64" >/dev/null || return 1
@@ -41,11 +41,15 @@ fi
 TESTS=("$@")
 [ ${#TESTS[@]} -gt 0 ] || TESTS=($(cd "$HERE" && ls tests/test_* 2>/dev/null))
 
-echo "=== syncing daemon/, tests/ and config-DEFAULT.ini to $HOST"
+echo "=== syncing daemon/, tests/, plugin/, tools/ and config-DEFAULT.ini to $HOST"
 if [ -x "$SSHPASS" ]; then
     rsh "rm -rf $REMOTE && mkdir -p $REMOTE" >/dev/null
     "$SSHPASS" -p "$PASS" scp -rq $SCP_OPTS "$HERE/daemon" "$HERE/tests" "$HERE/plugin" \
         "$HERE/config-DEFAULT.ini" "$USER@$HOST:$REMOTE/" 2>&1 | grep -v "Permanently added"
+    # tools/ too (issue 65: test_generate_install.sh needs generate_install.sh there), minus the
+    # credentials file, which must not travel to the target
+    tar czf - -C "$HERE" --exclude=tools/remote.env tools | \
+        "$SSHPASS" -p "$PASS" ssh $SSH_OPTS "$USER@$HOST" "tar xzf - -C $REMOTE" 2>&1 | grep -v "Permanently added"
 else
     sync_files
 fi
@@ -64,9 +68,10 @@ rsh "cd $REMOTE && echo '$PASS' | sudo -S -p '' bash -c '
     echo
     echo \"---------------- \$t\"
     case \"\$t\" in
-      # the plugin page is JavaScript; everything else is Python
+      # the plugin page is JavaScript, the install tests are POSIX sh; everything else is Python
       *.js) if command -v node >/dev/null 2>&1; then node \"\$t\" || fail=1
             else echo \"  SKIP  node is not installed\"; fi ;;
+      *.sh) bash \"\$t\" || fail=1 ;;
       *)    python3 \"\$t\" || fail=1 ;;
     esac
   done
