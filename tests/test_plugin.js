@@ -150,6 +150,45 @@ check("toggling docker off hides the danger line", get("docker-warn").hidden ===
 check("and sends set_settings with the switch off", sent.some(function (m) {
     return m.cmd === "set_settings" && m.expose_container_sockets === false; }), sent);
 
+console.log("=== the gear and the writable-paths window (issue 60)");
+fire("message", JSON.stringify({ ok: true, kind: "settings", tier: "read_only", mode: "auto",
+                                 writable_paths: ["/srv/data", "/home/me"] }));
+check("the gear shows at the read-only tier", get("set-paths").hidden === false);
+get("set-paths").fire("click");
+check("the gear opens the window", get("paths-win").hidden === false);
+check("the textarea holds the saved paths", get("paths-text").value === "/srv/data\n/home/me",
+      get("paths-text").value);
+get("paths-text").value = "/srv/data\n\n  /new/one  \n";
+sent.length = 0;
+get("paths-save").fire("click");
+check("Save sends only writable_paths, one per line trimmed", sent.some(function (m) {
+    return m.cmd === "set_settings" && m.writable_paths &&
+           JSON.stringify(m.writable_paths) === '["/srv/data","/new/one"]' &&
+           m.tier === undefined && m.mode === undefined; }), sent);
+fire("message", JSON.stringify({ ok: true, kind: "settings", tier: "read_only", mode: "auto",
+                                 writable_paths: ["/srv/data", "/new/one"] }));
+check("the save reply closes the window", get("paths-win").hidden === true);
+get("set-paths").fire("click");
+check("and refills the textarea next time", get("paths-text").value === "/srv/data\n/new/one",
+      get("paths-text").value);
+get("paths-win").fire("click", { target: get("paths-win") });
+check("a click on the dimmed area closes it", get("paths-win").hidden === true);
+get("set-paths").fire("click");
+get("paths-win").fire("click", { target: get("paths-card") });
+check("a click on the card does not", get("paths-win").hidden === false);
+sent.length = 0;
+get("paths-cancel").fire("click");
+check("Cancel closes without saving", get("paths-win").hidden === true &&
+      !sent.some(function (m) { return m.cmd === "set_settings" && m.writable_paths; }), sent);
+get("set-tier").value = "admin";
+get("set-tier").fire("change");
+check("the gear hides at the admin tier", get("set-paths").hidden === true);
+get("set-tier").value = "user";
+get("set-tier").fire("change");
+check("and shows again at the user tier", get("set-paths").hidden === false);
+get("set-tier").value = "read_only";
+get("set-tier").fire("change");
+
 console.log("=== the connect-time pending answer fills the approvals, buttons included (issue 36)");
 fire("message", JSON.stringify({ ok: true, kind: "pending",
     calls: [{ id: 5, argv: ["uptime"], tier: "read_only", mode: "approval" }] }));

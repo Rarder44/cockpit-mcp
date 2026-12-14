@@ -52,6 +52,10 @@
     <aside class="card side-menu">
         <div class="card-head"><h2>Settings</h2></div>
         <label class="set">filesystem
+            <!-- issue 60: the gear opens the writable-paths window. It sits between the label and
+                 the combo, and shows only at the sandboxed tiers (syncPathsUi in app.js). -->
+            <button id="set-paths" type="button" class="btn btn-ghost paths-gear" hidden
+                    title="Writable paths: mount these paths read-write inside the sandbox">&#9881;</button>
             <select id="set-tier">
                 <option value="read_only">read-only</option>
                 <option value="admin">read-write</option>
@@ -156,6 +160,23 @@
 
     <!-- Output of the installer, shown only when the operator asked for it. -->
     <pre id="install-log" class="install-log" hidden></pre>
+
+    <!-- issue 60: the writable-paths window, opened from the gear next to the filesystem
+         dropdown. One path per line; the sandbox binds them read-write on top of the read-only
+         root, so commands may write there and nowhere else. -->
+    <div id="paths-win" class="overlay" hidden>
+        <div class="card paths-card">
+            <div class="card-head"><h2>Writable paths</h2></div>
+            <p class="hint paths-hint">One path per line: these paths are mounted read-write inside the
+                sandbox (read-only and user tiers), so commands may write there and nowhere else.
+                Paths that do not exist are skipped.</p>
+            <textarea id="paths-text" rows="8" spellcheck="false" placeholder="/srv/data&#10;/home/me/work"></textarea>
+            <div class="paths-btns">
+                <button id="paths-save" type="button" class="btn btn-primary">Save</button>
+                <button id="paths-cancel" type="button" class="btn btn-ghost">Cancel</button>
+            </div>
+        </div>
+    </div>
 
     <script src="version.js"></script>
     <script src="app.js"></script>

@@ -98,6 +98,14 @@ def main():
     e = db.get_setting(con, "expose_container_sockets")
     if e in ("true", "false"):
         cfg["expose_container_sockets"] = (e == "true")
+    # issue 60: the writable-path exceptions persist here too and win over the config.ini
+    # default. Corrupt JSON must not stop the daemon: the config list stays, like container_policy.
+    try:
+        wp = json.loads(db.get_setting(con, "writable_paths") or "null")
+        if isinstance(wp, list):
+            cfg["writable_paths"] = wp
+    except Exception:
+        pass
     if not db.get_setting(con, "system_token"):
         db.set_setting(con, "system_token", secrets.token_urlsafe(24))
         print("[main]   no system token yet: generated one (the page shows it)")

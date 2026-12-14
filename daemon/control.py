@@ -111,6 +111,9 @@ def handle_line(line, ctx, conn=None):
                                "tier": ctx["cfg"]["default_tier"],
                                "mode": ctx["cfg"]["default_mode"],
                                "expose_container_sockets": bool(ctx["cfg"].get("expose_container_sockets")),
+                               # issue 60: the operator's writable-path exceptions, so the gear
+                               # window opens with them already in the textarea.
+                               "writable_paths": ctx["cfg"].get("writable_paths", []),
                                "mcp_url": url})
         if cmd == "set_settings":
             tier = req.get("tier") or ctx["cfg"]["default_tier"]
@@ -127,8 +130,20 @@ def handle_line(line, ctx, conn=None):
                 expose = bool(expose)
                 ctx["cfg"]["expose_container_sockets"] = expose
                 db.set_setting(ctx["con"], "expose_container_sockets", "true" if expose else "false")
+            # issue 60: the writable-path exceptions, optional like the others. One path per line on
+            # the page arrives as a list of strings; strip and drop empties here. No denylist: "/"
+            # is accepted as it comes (operator decision - "leave it like that"). Non-existent paths
+            # are skipped later by sandbox.py's isdir guard, silently, as asked.
+            paths = req.get("writable_paths")
+            if paths is not None:
+                if not isinstance(paths, list) or not all(isinstance(p, str) for p in paths):
+                    return json.dumps({"ok": False, "error": "writable_paths must be a list of strings"})
+                paths = [p.strip() for p in paths if p.strip()]
+                ctx["cfg"]["writable_paths"] = paths
+                db.set_setting(ctx["con"], "writable_paths", json.dumps(paths))
             return json.dumps({"ok": True, "kind": "settings", "tier": tier, "mode": mode,
-                               "expose_container_sockets": bool(ctx["cfg"].get("expose_container_sockets"))})
+                               "expose_container_sockets": bool(ctx["cfg"].get("expose_container_sockets")),
+                               "writable_paths": ctx["cfg"].get("writable_paths", [])})
         if cmd in ("token", "regenerate_token"):
             # plaintext on purpose: the page shows it again so the operator can copy it.
             tok = db.get_setting(ctx["con"], "system_token")

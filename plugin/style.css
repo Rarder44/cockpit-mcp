@@ -90,6 +90,22 @@ body {
 .docker-set input[type=checkbox] { margin-right: .25rem; }
 .danger-warn { color: var(--bad); font-size: .72rem; font-weight: 600; max-width: 22rem; padding: 0 .8rem; }
 
+/* issue 60: the gear next to the filesystem dropdown, and the writable-paths window it opens. */
+.paths-gear { padding: .05rem .4rem; line-height: 1.2; }
+.overlay {
+    position: fixed; inset: 0; z-index: 50; background: rgba(16, 24, 40, .35);
+    display: flex; align-items: center; justify-content: center;
+}
+.paths-card { width: 26rem; max-width: 92vw; padding-bottom: .7rem; }
+.paths-hint { color: var(--ink-soft); font-size: .74rem; padding: .5rem .8rem 0; margin: 0; }
+.paths-card textarea {
+    display: block; width: calc(100% - 1.6rem); margin: .5rem .8rem 0;
+    font-family: var(--mono); font-size: .8rem; line-height: 1.4;
+    border: 1px solid var(--line); border-radius: var(--radius);
+    padding: .4rem .5rem; background: var(--bg); color: var(--ink); resize: vertical;
+}
+.paths-btns { display: flex; justify-content: flex-end; gap: .5rem; padding: .6rem .8rem 0; }
+
 .tools { display: flex; align-items: center; gap: .5rem; }
 .search {
     border: 1px solid var(--line); border-radius: var(--radius);

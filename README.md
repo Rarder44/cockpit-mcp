@@ -30,4 +30,4 @@ curl -fsSL https://github.com/Rarder44/cockpit-mcp/releases/latest/download/inst
 | `http_bind` / `http_port` | `0.0.0.0` / `8765` | `127.0.0.1` to keep the endpoint local |
 | `require_token` | `true` | clients present the token from the page |
 | `default_tier` / `default_mode` | `read_only` / `approval` | for connections with no token |
-| `writable_paths` | `/tmp` | what "read-only" may still write |
+| `writable_paths` | `/tmp` | what "read-only" may still write. Editable on the page (the gear next to the filesystem dropdown, issue 60); the page's value persists in the database and wins over this file |

@@ -44,6 +44,8 @@ var contList = { docker: [], podman: [] };    // what the daemons run, for the p
 var polTimer = null;        // the 3s list poll, armed only while the Docker section is open
 var polSig = "";            // the last rendered list signature: re-render only when it changed
 var POL_MS = 3000;          // the operator asked for 3s; safe because re-rendering is gated
+var writablePaths = [];     // issue 60: the filesystem's writable-path exceptions, mirrored from
+                            // the settings reply; the gear window edits them, Save persists them
 var pending = {};        // id -> call, the ones waiting for a human
 var reasonFor = {};      // id -> the text typed in the reason box
 var detailData = {};     // id -> the full call (output included), fetched on first expand
@@ -190,6 +192,21 @@ function syncDockerUi() {
     $("docker-set").hidden = admin;                 // the whole checkbox + danger-line block
     $("docker-warn").hidden = !docker;              // danger line (lives inside the block above)
     $("docker-section").hidden = admin || !docker;  // policy section
+}
+
+// Issue 60: the gear + writable-paths window. Same single-source-of-truth pattern as
+// syncDockerUi (issue 59): the gear shows where the sandbox runs (read_only and user - the rw
+// binds in sandbox.py live in the shared base), not at admin, where no containment exists.
+function syncPathsUi() {
+    var t = $("set-tier").value;
+    var show = (t === "read_only" || t === "user");
+    $("set-paths").hidden = !show;
+    if (!show) $("paths-win").hidden = true;   // no gear to open it with: close it
+}
+
+function openPathsWin() {
+    $("paths-text").value = writablePaths.join("\n");
+    $("paths-win").hidden = false;
 }
 
 function load() {
@@ -384,6 +401,11 @@ function onLine(text) {
             // is bypassed anyway - visibility is synced with the tier too.
             $("set-docker").checked = !!msg.expose_container_sockets;
             syncDockerUi();
+            // issue 60: the exceptions fill the gear window; a settings reply also means a Save
+            // went through, so the window closes with the fresh value in it.
+            if (msg.writable_paths) writablePaths = msg.writable_paths;
+            $("paths-win").hidden = true;
+            syncPathsUi();
             var docker = $("set-docker").checked && $("set-tier").value !== "admin";
             if (docker) {
                 send({ cmd: "container_policy" });
@@ -781,6 +803,7 @@ function attachEvents() {
         // bypassed there); the sandboxed tiers restore it. Re-arm the live list + poll when the
         // block reappears, stop the poll when it hides.
         syncDockerUi();
+        syncPathsUi();   // issue 60: the gear follows the tier the same way
         if ($("set-tier").value !== "admin" && $("set-docker").checked) {
             send({ cmd: "container_policy" });
             send({ cmd: "container_list" });
@@ -791,6 +814,23 @@ function attachEvents() {
         sendSettings();
     });
     $("set-mode").addEventListener("change", sendSettings);
+
+    // issue 60: the gear opens the writable-paths window. Save sends ONLY writable_paths: the
+    // daemon keeps tier/mode/socket when those keys are missing. The reply (kind "settings")
+    // refreshes the value and closes the window (see the settings branch above).
+    $("set-paths").addEventListener("click", openPathsWin);
+    $("paths-save").addEventListener("click", function () {
+        var paths = $("paths-text").value.split("\n")
+            .map(function (p) { return p.trim(); })
+            .filter(function (p) { return p; });
+        send({ cmd: "set_settings", writable_paths: paths });
+    });
+    $("paths-cancel").addEventListener("click", function () { $("paths-win").hidden = true; });
+    // the dimmed area around the card closes too (a click ON the card must not)
+    $("paths-win").addEventListener("click", function (e) {
+        if (e && e.target === $("paths-win")) $("paths-win").hidden = true;
+    });
+    syncPathsUi();   // the dropdown's current value decides the gear's first visibility
 
     // The Docker/Podman switch (issue 27): show/hide the danger line at once, then persist.
     $("set-docker").addEventListener("change", function () {
