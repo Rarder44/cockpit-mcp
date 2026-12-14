@@ -134,9 +134,15 @@ def _punches():
 
     bwrap can only mount over an existing directory: asking for a punch on a path that is not there
     aborts the whole sandbox with "Can't create file ...: Read-only file system".
+
+    Issue 63: EVERY user runtime directory, not just the daemon's own. A rootless Docker socket
+    lives at /run/user/<uid>/docker.sock; sandbox root keeps CAP_DAC_OVERRIDE (reads need it),
+    can traverse other users' dirs, and connect() is not a file write (the issue 45 lesson) -
+    measured: VISIBLE + CONNECT-OK to a socket under /run/user/1000. Mounting over a 700 dir
+    from the user tier's non-root userns path is fine too (measured), so both tiers punch all.
     """
     out = []
-    for p in list(HIDE_SOCKETS) + [f"/run/user/{os.geteuid()}"]:
+    for p in list(HIDE_SOCKETS) + sorted(glob.glob("/run/user/*")):
         if os.path.isdir(p):
             out += ["--tmpfs", p]
     return out

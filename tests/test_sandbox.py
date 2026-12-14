@@ -307,6 +307,40 @@ else:
             r = executor.run(["/bin/sh", "-c", "ls -A /run/cockpit-mcp | wc -l"], tier="user", cfg=CFG)
             check("user sees an empty /run/cockpit-mcp", r.output.strip() == "0", r.output)
 
+print("=== read_only: every user runtime dir is punched (issue 63)")
+# A rootless Docker socket lives at /run/user/<uid>/docker.sock; the old punch covered only the
+# daemon's own /run/user dir, and sandbox root could traverse and connect to the rest (measured:
+# VISIBLE + CONNECT-OK to a socket under /run/user/1000). The marker inside must be hidden now,
+# and the punch must not break the user tier's non-root userns path (measured safe beforehand).
+if not (IS_ROOT and HAVE_BWRAP):
+    skip("user-runtime punch", "needs root and bwrap")
+else:
+    test_dir = "/run/user/65432"
+    if os.path.isdir(test_dir):
+        skip("user-runtime punch", f"{test_dir} already exists")
+    else:
+        made_user_root = not os.path.isdir("/run/user")
+        os.makedirs(test_dir, mode=0o700)
+        try:
+            with open(os.path.join(test_dir, "marker"), "w") as f:
+                f.write("x")
+            r = executor.run(["/bin/sh", "-c", f"ls -A {test_dir} | wc -l"], tier="read_only", cfg=CFG)
+            check("read_only sees an empty /run/user/<uid>", r.output.strip() == "0", r.output)
+            if shutil.which("setpriv"):
+                # uid passed explicitly: executor.run does not resolve it from cfg (the production
+                # path resolves user_name in main.py); without it the tier refuses and the check
+                # would only ever skip.
+                smoke = executor.run(["/bin/sh", "-c", "echo ok"], tier="user", cfg=CFG, uid=65534)
+                check("the punch does not break the user tier", smoke.exit_code == 0,
+                      smoke.output.strip()[:80])
+        finally:
+            shutil.rmtree(test_dir)
+            if made_user_root:
+                try:
+                    os.rmdir("/run/user")
+                except OSError:
+                    pass   # something else appeared in it meanwhile: leave it alone
+
 print("=== runtime sockets are unreachable from inside (issues 27/44/46)")
 if not (IS_ROOT and HAVE_BWRAP):
     skip("runtime sockets", "needs root and bwrap")
