@@ -87,8 +87,8 @@
                 <div class="pol-title">General</div>
                 <label class="set"><input type="checkbox" id="pol-create"> <span>Create containers<br>pull images</span></label>
                 <div class="hint">removing a container counts as read-write on it, chosen per container below.
-                    New containers may bind-mount only the writable paths (filesystem gear) &mdash; never the
-                    whole host filesystem</div>
+                    New containers may bind-mount only the writable paths (filesystem gear), or pass a device
+                    through from under them &mdash; never the whole host filesystem</div>
             </div>
             <div class="pol-box">
                 <div class="pol-title"><span>Containers
@@ -172,7 +172,8 @@
             <p class="hint paths-hint">One path per line: these paths are mounted read-write inside the
                 sandbox (read-only and user tiers), so commands may write there and nowhere else.
                 Paths that do not exist are skipped. They are also the only host folders a created
-                container may bind-mount (Docker section &rarr; create checkbox), subfolders included.</p>
+                container may bind-mount or pass through as a device (Docker section &rarr; create
+                checkbox), subfolders included.</p>
             <textarea id="paths-text" rows="8" spellcheck="false" placeholder="/srv/data&#10;/home/me/work"></textarea>
             <div class="paths-btns">
                 <button id="paths-save" type="button" class="btn btn-primary">Save</button>

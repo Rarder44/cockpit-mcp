@@ -277,7 +277,16 @@ class ContainerFilter:
         if hc.get("CapAdd"):
             return "cap-add is not allowed on created containers"
         if hc.get("Devices"):
-            return "device mapping is not allowed on created containers"
+            # issue 66: a device under the writable paths is allowed (the operator's GPU rule):
+            # same check as a bind source. A device node bind-mounted WITHOUT --device is useless
+            # anyway - docker's default device cgroup EPERMs the open - so this is the real door.
+            for d in hc["Devices"]:
+                if not isinstance(d, dict):
+                    return "a device entry is not a JSON object"
+                src = str(d.get("PathOnHost") or "")
+                if not src.startswith("/") or not self._bind_ok(src):
+                    return (f"device {src or '(missing PathOnHost)'} is not under the writable "
+                            f"paths ({self._roots_text()})")
         for field in ("PidMode", "NetworkMode", "IpcMode", "UtsMode"):
             if hc.get(field) == "host":
                 return f"{field}=host is not allowed on created containers"

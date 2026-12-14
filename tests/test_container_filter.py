@@ -304,6 +304,25 @@ for name, hc in [("privileged", {"Privileged": True}),
 check("runtime=runc (the default) is fine",
       vf.check_create(json.dumps(
           {"Image": "alpine", "HostConfig": {"Runtime": "runc"}}).encode()) is None)
+
+# issue 66: a device under the writable paths is allowed (the operator's GPU rule)
+check("device under the writable path is allowed",
+      vf.check_create(json.dumps(
+          {"HostConfig": {"Devices": [{"PathOnHost": allowed_dir + "/dri/renderD128",
+                                       "PathInContainer": "/dev/dri/renderD128",
+                                       "CgroupPermissions": "rwm"}]}}).encode()) is None)
+check("a device DIRECTORY under the path is allowed (whole subtree)",
+      vf.check_create(json.dumps(
+          {"HostConfig": {"Devices": [{"PathOnHost": allowed_dir + "/dri"}]}}).encode()) is None)
+check("device outside the paths is refused with the reason",
+      "not under the writable paths" in (vf.check_create(json.dumps(
+          {"HostConfig": {"Devices": [{"PathOnHost": "/dev/sda"}]}}).encode()) or ""))
+check("device without PathOnHost is refused",
+      vf.check_create(json.dumps(
+          {"HostConfig": {"Devices": [{"PathInContainer": "/dev/x"}]}}).encode()) is not None)
+check("device entry that is not an object is refused",
+      vf.check_create(json.dumps(
+          {"HostConfig": {"Devices": ["/dev/sda"]}}).encode()) is not None)
 check("bind-free create is fine even with an empty list",
       docker_ro_proxy.ContainerFilter("docker", fake_sock, "", "", 1,
                                       docker_ro_proxy.ALLOWED_PATH
