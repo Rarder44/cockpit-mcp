@@ -100,7 +100,7 @@ class ContainerFilter:
     """
 
     def __init__(self, api, target, read_list, write_list, can_create, allowed, hidden=None,
-                 ro=None, default_rw=False):
+                 ro=None, default_rw=False, bind_roots=None):
         self.api = api
         self.target = target
         self.allowed = allowed     # the API's read allowlist: reads stay inside it, even filtered
@@ -135,6 +135,10 @@ class ContainerFilter:
         # full id, so name and short id work too (live bug: exec by name 404'd on the model's own
         # container because only the exact full id was checked).
         self.created_ids = set()
+        # issue 64: the host paths a NEW container may bind-mount - the same writable-paths list
+        # the gear window edits (issue 60). Subfolders count (boundary-safe match, see _bind_ok);
+        # an empty list means no host-path binds at all, but bind-free containers stay creatable.
+        self.bind_roots = list(bind_roots or ())
 
     # ===== the container map =====
     def _list_path(self):
@@ -249,6 +253,86 @@ class ContainerFilter:
         if not self.write:
             return False
         return self._match(self.write, full_id, names, projects)
+
+    # ===== issue 64: the create-time bind filter =====
+    def check_create(self, body):
+        """Inspect a create request's JSON body before it is forwarded. Returns None when the
+        container may be created, else the refusal reason (the caller logs it and answers 403).
+        The operator's rule: REFUSE, never strip - a stripped container runs differently from
+        what was asked and the model gets a clear error it can react to. The rule itself: a new
+        container may bind-mount only the writable paths (the gear list) plus docker's own named
+        volumes; anything that reaches the host outside that list (privileged, cap-add, devices,
+        host namespaces, ...) is refused outright."""
+        try:
+            doc = json.loads(body.decode("utf-8", "replace"))
+        except Exception:
+            return "create body is not parseable JSON"
+        if not isinstance(doc, dict):
+            return "create body is not a JSON object"
+        hc = doc.get("HostConfig")
+        if not isinstance(hc, dict):
+            hc = {}
+        if hc.get("Privileged"):
+            return "privileged containers are not allowed (they reach host devices and mounts)"
+        if hc.get("CapAdd"):
+            return "cap-add is not allowed on created containers"
+        if hc.get("Devices"):
+            return "device mapping is not allowed on created containers"
+        for field in ("PidMode", "NetworkMode", "IpcMode", "UtsMode"):
+            if hc.get(field) == "host":
+                return f"{field}=host is not allowed on created containers"
+        if hc.get("SecurityOpt"):
+            return "security-opt is not allowed on created containers"
+        if hc.get("Sysctls"):
+            return "sysctls are not allowed on created containers"
+        rt = hc.get("Runtime")
+        if rt and rt != "runc":
+            return "a non-default container runtime is not allowed"
+        for ref in hc.get("VolumesFrom") or ():
+            if not self._volumes_from_ok(ref):
+                return (f"volumes-from {ref!r}: only containers created through this proxy may "
+                        "be inherited (their mounts were vetted at create time)")
+        for b in hc.get("Binds") or ():
+            src = str(b).split(":", 1)[0]
+            if src.startswith("/") and not self._bind_ok(src):
+                return f"bind source {src} is not under the writable paths ({self._roots_text()})"
+        for m in hc.get("Mounts") or ():
+            if not isinstance(m, dict):
+                return "a mount entry is not a JSON object"
+            mtype = m.get("Type")
+            if mtype == "bind":
+                src = str(m.get("Source") or "")
+                if src.startswith("/") and not self._bind_ok(src):
+                    return f"bind source {src} is not under the writable paths ({self._roots_text()})"
+            elif mtype not in ("volume", "tmpfs"):
+                return f"mount type {mtype!r} is not allowed on created containers"
+        return None
+
+    def _roots_text(self):
+        return ", ".join(self.bind_roots) if self.bind_roots else "none allowed"
+
+    def _bind_ok(self, src):
+        """True when the absolute host path src is under one of the writable paths. Both sides go
+        through realpath: a symlink under an allowed path must not point outside (docker's bind
+        follows the source's symlinks), and a subfolder that does not exist yet resolves through
+        its existing ancestors (docker creates the missing tail - the operator wants subfolders
+        of an allowed path mountable). Boundary-safe: equal, or under root + '/'."""
+        rp = os.path.realpath(src)
+        for root in self.bind_roots:
+            rr = os.path.realpath(root)
+            if rp == rr or rp.startswith(rr.rstrip("/") + "/"):
+                return True
+        return False
+
+    def _volumes_from_ok(self, ref):
+        """A volumes-from reference is allowed only when it names a container THIS proxy created
+        (created_ids): its mounts were vetted at create time, so inheriting them adds nothing
+        new. An operator container's mounts are unknown to the filter - refused."""
+        ref = str(ref).split(":", 1)[0]          # "name" or "name:rw" form
+        if ref in self.created_ids:
+            return True
+        state, r = self._status(ref)             # name / short id resolve through the map
+        return r is not None and r[0] in self.created_ids
 
     def filter_list(self, body):
         """The containers/json answer, keeping the listed containers PLUS the ones that appeared
@@ -487,6 +571,19 @@ class Proxy:
                     break           # the client hung up mid-body: forward what arrived
                 body += chunk
             body = body[:cl]
+
+        # ===== issue 64: the create-time bind filter =====
+        # A create that passed authorize may still ask for host access outside the writable
+        # paths (binds, privileged, ...): now that the body is fully read, check it, and on
+        # refusal log + answer 403 without forwarding anything. An EMPTY body skips the check:
+        # there is nothing to inspect (dockerd itself rejects it), and the CLI-less clients of
+        # the filter tests send exactly that.
+        if buf_kind == "created" and body:
+            reason = self.filter.check_create(body)
+            if reason:
+                print(f"[{self.name}-ro] refused create: {reason}", file=sys.stderr)
+                conn.sendall(_json_reply(403, reason))
+                return
 
         # ===== forward, then never read from the client again =====
         # Connection: close is rewritten in, so the real daemon does not keep the connection.
@@ -735,13 +832,15 @@ def sock_for(cfg, api, conn=None):
                           allowed=PODMAN_ALLOWED_PATH, name=f"podman-{conn.get('name', key[1])}",
                           filt=ContainerFilter("podman", PODMAN_SOCK, conn.get("read_list"),
                                                conn.get("write_list"), conn.get("can_create"),
-                                               PODMAN_ALLOWED_PATH))
+                                               PODMAN_ALLOWED_PATH,
+                                               bind_roots=cfg.get("writable_paths")))
             else:
                 p = Proxy(sock_conn_path(cfg, conn["id"]), TARGET_SOCK,
                           name=f"docker-{conn.get('name', key[1])}",
                           filt=ContainerFilter("docker", TARGET_SOCK, conn.get("read_list"),
                                                conn.get("write_list"), conn.get("can_create"),
-                                               ALLOWED_PATH))
+                                               ALLOWED_PATH,
+                                               bind_roots=cfg.get("writable_paths")))
         except OSError as e:
             print(f"[{api}-ro] cannot start the per-connection proxy for {conn.get('name')}: {e}",
                   file=sys.stderr)
@@ -758,6 +857,14 @@ def close_for_connection(conn_id):
     lists, and the next command must get proxies built from the new ones."""
     with _PER_LOCK:
         for key in [k for k in _PER_CONN if k[1] == conn_id]:
+            _PER_CONN.pop(key).close()
+
+
+def close_all_connections():
+    """Issue 64: drop EVERY cached per-connection proxy - the writable paths changed on the
+    settings page, and the per-connection filters carry their own copy of the bind allowlist."""
+    with _PER_LOCK:
+        for key in list(_PER_CONN):
             _PER_CONN.pop(key).close()
 
 
@@ -779,13 +886,14 @@ def _warm_baseline(filt):
     return t
 
 
-def apply_policy(policy):
+def apply_policy(policy, bind_roots=None):
     """(Re)build the filter of the SHARED proxies from the system container policy: the page's
     Docker section, per-container hidden/read/read-write decisions + the create flag. The
     decisions are keyed by full container id; "rw" entries go to the write list as ids, which
     _match() accepts. Issue 54: the default is read-write (default_rw=True) - a container with no
     decision is fully operable; explicit read/hidden decisions win. Connections with their own
-    lists (issue 52) are unaffected: their proxies carry their own filter."""
+    lists (issue 52) are unaffected: their proxies carry their own filter. Issue 64: bind_roots
+    is the writable-paths list the create filter allows bind-mounts from."""
     decisions = (policy or {}).get("decisions") or {}
     hidden = [cid for cid, d in decisions.items() if d == "hidden"]
     ro = [cid for cid, d in decisions.items() if d == "read"]
@@ -798,7 +906,7 @@ def apply_policy(policy):
         # issue 54: the system policy's default is read-write; explicit read/hidden decisions win,
         # the rw list is kept for compatibility (it matches the default anyway)
         p.filter = ContainerFilter(api, target, "", write, create, allowed, hidden=hidden,
-                                   ro=ro, default_rw=True)
+                                   ro=ro, default_rw=True, bind_roots=bind_roots)
         if old is not None:
             # a policy edit must not revoke the rights of containers the model already created
             # this session - the operator's rule is that they are usable right away

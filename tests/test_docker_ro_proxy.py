@@ -175,9 +175,12 @@ check("the create request answers", b"200" in r, r[:120])
 check("the fake saw the create POST", received == [("POST", "/v1.51/containers/create?name=probe")], received)
 check("the JSON body reached the daemon intact", create_body in received_raw[-1], received_raw[-1][-80:])
 
-# smuggling with a body: only the DECLARED bytes go through, the pipelined tail stays unread
+# smuggling with a body: only the DECLARED bytes go through, the pipelined tail stays unread.
+# Issue 64 moved this off /containers/create: a create body is now INSPECTED (unparseable =
+# refused, never forwarded), so the smuggling probe uses the other POST path - images/create,
+# which authorize passes and the bind filter does not touch.
 body2 = b"abcde"
-smuggle_req = (b"POST /v1.51/containers/create HTTP/1.1\r\nHost: docker\r\n"
+smuggle_req = (b"POST /v1.51/images/create?tag=probe HTTP/1.1\r\nHost: docker\r\n"
                b"Content-Length: 5\r\n\r\n" + body2 + b"GET /v1.51/smuggled HTTP/1.1\r\n\r\n")
 received.clear(); received_raw.clear()
 r = talk(proxyp_w, smuggle_req)

@@ -141,6 +141,15 @@ def handle_line(line, ctx, conn=None):
                 paths = [p.strip() for p in paths if p.strip()]
                 ctx["cfg"]["writable_paths"] = paths
                 db.set_setting(ctx["con"], "writable_paths", json.dumps(paths))
+                # issue 64: the writable paths double as the create-time bind allowlist - rebuild
+                # the shared filters with the new list, and drop the per-connection proxies (they
+                # carry their own copy of the allowlist) so the next run gets fresh ones
+                try:
+                    pol = json.loads(db.get_setting(ctx["con"], "container_policy") or "{}")
+                except Exception:
+                    pol = {}
+                docker_ro_proxy.apply_policy(pol, paths)
+                docker_ro_proxy.close_all_connections()
             return json.dumps({"ok": True, "kind": "settings", "tier": tier, "mode": mode,
                                "expose_container_sockets": bool(ctx["cfg"].get("expose_container_sockets")),
                                "writable_paths": ctx["cfg"].get("writable_paths", [])})
@@ -210,7 +219,7 @@ def handle_line(line, ctx, conn=None):
             db.set_setting(ctx["con"], "container_policy", json.dumps(clean))
             # the shared proxies pick the policy up immediately; per-connection proxies keep
             # their own filters (issue 52 lists) and are untouched
-            docker_ro_proxy.apply_policy(clean)
+            docker_ro_proxy.apply_policy(clean, ctx["cfg"].get("writable_paths"))
             return json.dumps({"ok": True, "kind": "container_policy", "policy": clean})
 
         if cmd == "watch":

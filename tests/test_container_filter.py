@@ -7,6 +7,9 @@ real-looking container list (two containers, two compose projects), /exec with a
 /containers/create with a container id, so the rewrite and the bookkeeping can be checked:
 read filter hides the rest in the list and 404s it on scoped paths, events passes through,
 write list gates lifecycle ops and exec (with exec-id tracking), create flag gates run/pull.
+Issue 64 adds the create-time bind filter: a create whose body bind-mounts a host path outside
+the writable paths (or asks for privileged/cap-add/devices/host namespaces/...) is refused with
+403 and never forwarded; named volumes and bind-free creates pass.
 """
 import json
 import os
@@ -112,10 +115,10 @@ def body_of(resp):
     return resp.split(b"\r\n\r\n", 1)[1] if b"\r\n\r\n" in resp else b""
 
 
-def filtered_proxy(tmp, tag, read="", write="", can_create=0):
+def filtered_proxy(tmp, tag, read="", write="", can_create=0, bind_roots=None):
     """A Proxy whose target is the fake and whose filter is built like sock_for() builds it."""
     filt = docker_ro_proxy.ContainerFilter("docker", fake_sock, read, write, can_create,
-                                           docker_ro_proxy.ALLOWED_PATH)
+                                           docker_ro_proxy.ALLOWED_PATH, bind_roots=bind_roots)
     p = docker_ro_proxy.Proxy(os.path.join(tmp, f"docker-ro-{tag}.sock"), target=fake_sock,
                               name=f"docker-{tag}", filt=filt)
     return p, filt
@@ -125,6 +128,9 @@ tmp = tempfile.mkdtemp(prefix="filter-test-")
 fake_sock = os.path.join(tmp, "docker.sock")
 fake_dockerd(fake_sock)
 REQ = lambda m, p: f"{m} {p} HTTP/1.1\r\nHost: docker\r\n\r\n".encode()
+REQ_BODY = lambda m, p, obj: (f"{m} {p} HTTP/1.1\r\nHost: docker\r\n"
+                              f"Content-Type: application/json\r\n"
+                              f"Content-Length: {len(json.dumps(obj))}\r\n\r\n").encode() + json.dumps(obj).encode()
 
 # ===== the read filter =====
 print("=== read filter: the list only shows the listed containers")
@@ -239,6 +245,97 @@ check("container create is 403 with the flag off", b"403" in r and
 r = talk(nc.path, REQ("POST", "/v1.41/images/create?tag=latest"))
 check("image pull is 403 with the flag off", b"403" in r, r[:120])
 nc.close()
+
+# ===== issue 64: the create-time bind filter =====
+print("=== create bind filter: only the writable paths may be bind-mounted")
+allowed_dir = os.path.join(tmp, "allowed")
+os.mkdir(allowed_dir)
+vf = docker_ro_proxy.ContainerFilter("docker", fake_sock, "", "", 1,
+                                     docker_ro_proxy.ALLOWED_PATH, bind_roots=[allowed_dir])
+
+# pure checks on the body inspector (binds are string work; no daemon round-trip)
+check("bind under the writable path is allowed",
+      vf.check_create(json.dumps(
+          {"Image": "alpine", "HostConfig": {"Binds": [allowed_dir + ":/w"]}}).encode()) is None)
+check("bind of a not-yet-existing subfolder is allowed (docker creates the tail)",
+      vf.check_create(json.dumps(
+          {"Image": "alpine", "HostConfig": {"Binds": [allowed_dir + "/sub/dir:/w"]}}).encode()) is None)
+check("bind outside the writable paths is refused",
+      "not under the writable paths" in (vf.check_create(json.dumps(
+          {"Image": "alpine", "HostConfig": {"Binds": ["/etc:/x"]}}).encode()) or ""))
+check("boundary-safe: /tmp/xy is not under /tmp/x",
+      vf.check_create(json.dumps(
+          {"Image": "alpine", "HostConfig": {"Binds": [allowed_dir + "2:/w"]}}).encode()) is not None)
+os.symlink("/etc", os.path.join(allowed_dir, "link"))
+check("a symlink under the writable path pointing outside is refused",
+      vf.check_create(json.dumps(
+          {"Image": "alpine", "HostConfig": {"Binds": [allowed_dir + "/link/passwd:/x"]}}).encode()) is not None)
+check("named volume binds are allowed (docker's own storage)",
+      vf.check_create(json.dumps(
+          {"Image": "alpine", "HostConfig": {"Binds": ["myvol:/data"]}}).encode()) is None)
+check("Mounts type=volume is allowed",
+      vf.check_create(json.dumps(
+          {"HostConfig": {"Mounts": [{"Type": "volume", "Source": "myvol", "Target": "/d"}]}}).encode())
+      is None)
+check("Mounts type=tmpfs is allowed",
+      vf.check_create(json.dumps(
+          {"HostConfig": {"Mounts": [{"Type": "tmpfs", "Target": "/t"}]}}).encode()) is None)
+check("Mounts type=bind outside the paths is refused",
+      vf.check_create(json.dumps(
+          {"HostConfig": {"Mounts": [{"Type": "bind", "Source": "/srv", "Target": "/s"}]}}).encode())
+      is not None)
+check("Mounts of an unknown type is refused (fail closed)",
+      vf.check_create(json.dumps(
+          {"HostConfig": {"Mounts": [{"Type": "npipe", "Source": "//./pipe/x"}]}}).encode()) is not None)
+
+# the escape hatches: refuse, with a specific message each
+for name, hc in [("privileged", {"Privileged": True}),
+                 ("cap-add", {"CapAdd": ["SYS_ADMIN"]}),
+                 ("devices", {"Devices": [{"PathOnHost": "/dev/sda"}]}),
+                 ("pid=host", {"PidMode": "host"}),
+                 ("network=host", {"NetworkMode": "host"}),
+                 ("ipc=host", {"IpcMode": "host"}),
+                 ("uts=host", {"UtsMode": "host"}),
+                 ("security-opt", {"SecurityOpt": ["seccomp=unconfined"]}),
+                 ("sysctls", {"Sysctls": {"net.ipv4.ip_forward": "1"}}),
+                 ("runtime", {"Runtime": "kata"})]:
+    check(f"{name} create is refused",
+          vf.check_create(json.dumps({"Image": "alpine", "HostConfig": hc}).encode()) is not None)
+check("runtime=runc (the default) is fine",
+      vf.check_create(json.dumps(
+          {"Image": "alpine", "HostConfig": {"Runtime": "runc"}}).encode()) is None)
+check("bind-free create is fine even with an empty list",
+      docker_ro_proxy.ContainerFilter("docker", fake_sock, "", "", 1,
+                                      docker_ro_proxy.ALLOWED_PATH
+                                      ).check_create(json.dumps({"Image": "alpine"}).encode()) is None)
+check("garbage body is refused", vf.check_create(b"this-is-not-json") is not None)
+check("non-object body is refused", vf.check_create(b"[]") is not None)
+check("empty HostConfig is fine", vf.check_create(json.dumps({"Image": "alpine"}).encode()) is None)
+
+# volumes-from: only containers this proxy created
+check("volumes-from a foreign container is refused",
+      vf.check_create(json.dumps(
+          {"HostConfig": {"VolumesFrom": ["web-app"]}}).encode()) is not None)
+vf.created_ids.add("newcontainer99")
+check("volumes-from a created container is allowed",
+      vf.check_create(json.dumps(
+          {"HostConfig": {"VolumesFrom": ["newcontainer99:rw"]}}).encode()) is None)
+
+# the same rules through the proxy: 403 + nothing forwarded, allowed bodies relay
+bp, bfilter = filtered_proxy(tmp, "bindfilter", write="web-app", can_create=1,
+                             bind_roots=[allowed_dir])
+received.clear()
+r = talk(bp.path, REQ_BODY("POST", "/v1.41/containers/create",
+                           {"Image": "alpine", "HostConfig": {"Binds": ["/etc:/x"]}}))
+check("a refused create answers 403 with the reason", b"403" in r and b"not under the writable"
+      in body_of(r), r[:200])
+check("a refused create is never forwarded", not [x for x in received if x[0] == "POST"], received)
+received.clear()
+r = talk(bp.path, REQ_BODY("POST", "/v1.41/containers/create",
+                           {"Image": "alpine", "HostConfig": {"Binds": [allowed_dir + ":/w"]}}))
+check("an allowed bind relays the create", b"200" in r and b"newcontainer99" in body_of(r), r[:200])
+check("the allowed create reached the daemon", [x for x in received if x[0] == "POST"], received)
+bp.close()
 
 # ===== fail-closed: an unparseable list must not leak =====
 print("=== fail-closed on an unparseable container list")

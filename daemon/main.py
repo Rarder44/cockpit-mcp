@@ -141,7 +141,8 @@ def main():
     # issue 52 UI: the system container policy (the page's Docker section) shapes the shared
     # proxies. Load what the operator saved; every set_container_policy re-applies it.
     try:
-        docker_ro_proxy.apply_policy(json.loads(db.get_setting(con, "container_policy") or "{}"))
+        docker_ro_proxy.apply_policy(json.loads(db.get_setting(con, "container_policy") or "{}"),
+                                     cfg.get("writable_paths"))
     except Exception:
         pass   # a corrupt policy must not stop the daemon: the proxies keep their defaults
 

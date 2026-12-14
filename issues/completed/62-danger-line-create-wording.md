@@ -27,3 +27,9 @@ host filesystem."
 
 - [ ] operator decides the wording (or rejects the change)
 - [ ] index.html/app.js wording + test_plugin.js if the text is asserted there
+## Resolution (2026-12-14)
+
+Superseded by issue 64: the operator chose the bind-filter feature instead of wording-only.
+With create-time bind filtering the premise changes (create ON no longer means "the whole host
+filesystem is writable" - only the writable paths are bindable), so the wording lands together
+with the feature in 64.
