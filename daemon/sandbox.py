@@ -46,7 +46,16 @@ HIDE_SOCKETS = ("/run/dbus", "/run/cockpit-mcp")
 
 # The capability that lets root signal any process. Dropping it costs nothing: reads need
 # CAP_DAC_READ_SEARCH, which stays. Measured in issue 07.
-DROP_CAPS = ("cap_kill",)
+# Issue 61 extended the list after a reported escape: sandbox root could REMOUNT the ro root
+# bind rw (the per-mount ro flag is not a lock without a user ns, and CAP_SYS_ADMIN was kept),
+# and could mknod raw device nodes into writable /tmp - a direct disk bypass of the ro view.
+# Measured on the target (tools/probe-remount-remote.sh): with the extended drop every mount
+# and mknod attempt dies EPERM while reads, /tmp writes and kills still pass. cap_sys_module
+# (insmod = kernel code execution), cap_setpcap (re-adding dropped caps), cap_sys_rawio (port
+# I/O) and cap_sys_boot (reboot) go with them - same family, no legitimate need. The user tier
+# needs none of this: setpriv drops to a non-root uid, which loses all capabilities anyway.
+DROP_CAPS = ("cap_kill", "cap_sys_admin", "cap_sys_module", "cap_setpcap",
+             "cap_mknod", "cap_sys_rawio", "cap_sys_boot")
 
 # Container runtime sockets (issue 27). A read-only mount does not stop connect() on a unix socket,
 # so unless the operator enabled them on the page they are REMOVED from the sandbox: otherwise a
@@ -211,6 +220,13 @@ def build(argv, tier, cfg, uid=None, conn=None):
         # proc in the child pid ns lists only the sandbox's own processes: no host pid, no door.
         # The ro-bind on top keeps /proc/sys unwritable (the measured hole of a bare fresh proc).
         base += ["--proc", "/proc", "--ro-bind", "/proc/sys", "/proc/sys"]
+        # issue 61: sysrq-trigger is root-writable on some kernels with NO capability check -
+        # a 'b' there reboots the host instantly. Measured EROFS on the test target, but the
+        # kernel of the reported host was never probed, so mask it where it exists: the
+        # /dev/null trick (a file - tmpfs cannot cover it, same pattern as DOCKER_SOCK).
+        # Conditional on existence: bwrap aborts on a missing mountpoint.
+        if os.path.exists("/proc/sysrq-trigger"):
+            base += ["--dev-bind", "/dev/null", "/proc/sysrq-trigger"]
         # issue 46/49: the whole containerd directory is punched in BOTH checkbox states (see the
         # constant's comment): the shim sockets under s/ control containers, and the bind-style
         # single-file mask failed under the user tier anyway (issue 48 follow-up 1). The user tier

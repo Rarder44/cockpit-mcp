@@ -81,8 +81,10 @@ if HAVE_BWRAP:
                   fake_proxy in on and on[on.index(fake_proxy) + 1] == sandbox.DOCKER_SOCK, on)
             check("disabled masks the docker socket that is present", "--dev-bind" in off, off)
         else:
-            check("enabled adds no docker argv when no socket is present", "--dev-bind" not in on, on)
-            check("disabled adds no docker mask when none is present", "--dev-bind" not in off, off)
+            # NOTE: the scope is the DOCKER path specifically - issue 61 added another legitimate
+            # --dev-bind (the sysrq mask), so "no --dev-bind at all" would be wrong now.
+            check("enabled adds no docker argv when no socket is present", sandbox.DOCKER_SOCK not in on, on)
+            check("disabled adds no docker mask when none is present", sandbox.DOCKER_SOCK not in off, off)
     finally:
         os.unlink(fake_proxy)
 else:
@@ -101,6 +103,13 @@ else:
           and ["--ro-bind", "/proc/sys", "/proc/sys"] in [argv[i:i + 3] for i in range(len(argv) - 2)],
           argv)
     check("/tmp is the writable exception", "--tmpfs" in argv)
+    # issue 61: the escape fix - the extended cap drop, and the sysrq mask where the kernel
+    # exposes the file (conditional, like every other mount in the recipe).
+    check("the issue 61 caps are dropped", "--drop=" + ",".join(sandbox.DROP_CAPS) in argv, argv)
+    if os.path.exists("/proc/sysrq-trigger"):
+        check("sysrq-trigger is masked with /dev/null (issue 61)",
+              ["--dev-bind", "/dev/null", "/proc/sysrq-trigger"] in [argv[i:i + 3] for i in range(len(argv) - 2)],
+              argv)
 
 print("=== refusal, not silent weakening")
 if not HAVE_BWRAP:
@@ -190,6 +199,45 @@ else:
                      tier="read_only", cfg=CFG)
     check("reads through /proc/1/root still work (read-anything survives)",
           r.exit_code == 0 and r.output.strip(), r.output)
+
+print("=== read_only: the remount/mknod escape is closed (issue 61)")
+# Measured escape: sandbox root kept CAP_SYS_ADMIN and remounted the ro root bind rw (writes
+# landed on the real host superblock, persistent across calls), and CAP_MKNOD allowed raw device
+# nodes into writable /tmp - a direct disk bypass of the ro view. Both are capability-gated, so
+# the extended DROP_CAPS closes them. The differential that makes the BLOCKED believable (EINVAL
+# with the caps kept = kernel option validation, EPERM with the drop = cap gate) is measured in
+# tools/probe-remount-remote.sh; on filesystems that refuse the remount anyway (overlay) the
+# checks pass trivially, on the reported ext4 host they are the regression guard.
+if not (IS_ROOT and HAVE_BWRAP):
+    skip("remount/mknod escape", "needs root and bwrap")
+else:
+    rootdev = next(f[0] for f in (l.split() for l in open("/proc/mounts")) if f[1] == "/")
+    # The cap sets as hex from /proc/self/status: decisive, and independent of any tool's output
+    # formatting (capsh --print's own text misled the first version of this check).
+    r = executor.run(["/bin/sh", "-c", "grep -E '^Cap(Eff|Prm|Bnd):' /proc/self/status"],
+                     tier="read_only", cfg=CFG)
+    sets = {}
+    for line in r.output.splitlines():
+        k, _, v = line.partition(":")
+        if v.strip():
+            sets[k.strip()] = int(v.strip(), 16)
+    # bit positions from include/uapi/linux/capability.h. Verified arithmetically on the target:
+    # the sandbox set measured equals the host baseline (0x1ffffffffff, kernel 6.12) minus
+    # exactly these 7 bits = 0x1fff79cfedf.
+    dropped = {"cap_kill": 5, "cap_setpcap": 8, "cap_sys_module": 16, "cap_sys_rawio": 17,
+               "cap_sys_admin": 21, "cap_sys_boot": 22, "cap_mknod": 27}
+    check("the issue 61 caps are absent from every sandbox cap set",
+          bool(sets) and all((s >> b) & 1 == 0 for s in sets.values() for _, b in dropped.items()),
+          r.output)
+    check("the sandbox still has capabilities (not everything was dropped)",
+          any(sets.values()), r.output)
+    r = executor.run(["/bin/sh", "-c", f"mount -o remount,rw {rootdev} 2>&1; echo rc=$?"],
+                     tier="read_only", cfg=CFG)
+    check("remount rw of the root is refused", "rc=0" not in r.output, r.output)
+    r = executor.run(["/bin/sh", "-c", "mknod /tmp/mcp-test-blk b 7 0 2>&1; echo rc=$?"],
+                     tier="read_only", cfg=CFG)
+    check("mknod of a raw block node is refused", "rc=0" not in r.output, r.output)
+    os.path.exists("/tmp/mcp-test-blk") and os.remove("/tmp/mcp-test-blk")
 
 print("=== admin tier is genuinely unsandboxed")
 r = executor.run(["/bin/sh", "-c", "echo x > /tmp/cockpit-mcp-admin"], tier="admin", cfg=CFG)
