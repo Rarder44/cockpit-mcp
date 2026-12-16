@@ -147,3 +147,26 @@ Done. Implemented exactly as planned above; the notes below are what a future de
   `approval_timeout_sec` (the operator may later prefer a fire-and-forget variant), and the
   banner sits under the top bar rather than next to the approvals card - the operator asked for
   "just below that part" and instant visibility won; moving it is a one-line HTML change.
+## Production verification (2026-12-16, operator-approved, live daemon)
+
+All five scenarios exercised against the running daemon with the operator approving/declining
+each request on the page:
+
+- A timeout -> proper `timeout` result to the model.
+- B writable_path -> Decline (`declined`, nothing applied) and Approve (granted, system scope,
+  write proved live); revoked via the gear afterwards, write blocked again.
+- C docker_sockets -> Approve, `docker ps` worked from the sandbox.
+- D create_containers -> Approve, `docker pull` worked; deletion stayed policy-blocked (issue 52:
+  removal is a read-write op on a container, the create flag does not grant it).
+- E container_read, target `unsloth` -> matched the `unsloth-intel` container via its COMPOSE
+  PROJECT label and stored the decision on the container id: exactly the documented target
+  semantics (name / id prefix / compose project).
+
+Two semantics worth remembering:
+
+- A `container_read` grant RESTRICTS: the system policy default is read-write (issue 54), so an
+  explicit read decision takes a fully-operable container down to visible-but-not-writable.
+  Writes to a read container get a fabricated 404 "No such container" (docker_ro_proxy.py:440),
+  not a 403 - the write path sees the container as nonexistent.
+- The grant with no matching container stores the rule BY NAME (the no-match path); it applies
+  when a matching container appears. Valid for composes not deployed yet.
