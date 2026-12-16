@@ -167,10 +167,15 @@ body {
    not the task-approval look - different container, explicit words - so the two decisions can
    never be confused into an over-broad grant. */
 .priv-banner {
-    margin: .8rem 1rem 0; padding: .7rem .9rem; border-radius: var(--radius);
+    /* issue 74: the right margin IS the border area where the fixed .side-menu (z-index 20)
+       lives - the same clearance main uses. The banner is a body child, not inside main, so it
+       needs the number itself: with 1rem the right-aligned Approve/Decline buttons ran under
+       the settings panel, invisible and unclickable. */
+    margin: .8rem 19.75rem 0 1rem; padding: .7rem .9rem; border-radius: var(--radius);
     background: var(--warn-bg); border: 1px solid #e8d48e; border-left: 4px solid #e0a800;
     box-shadow: var(--shadow);
 }
+@media (max-width: 64rem) { .priv-banner { margin-right: 1rem; } }  /* the panel is static there */
 .priv-head { display: flex; align-items: center; gap: .7rem; }
 .priv-icon { flex: 0 0 auto; width: 36px; height: 36px; }
 .priv-headtext { display: flex; flex-direction: column; }

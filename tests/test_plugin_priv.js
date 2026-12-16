@@ -125,5 +125,16 @@ check("one resolved: the other row stays", get("priv-banner").hidden === false &
 fire("message", JSON.stringify({ event: "priv_resolved", id: 2, decision: "declined" }));
 check("the last one gone: the whole zone hides", get("priv-banner").hidden === true);
 
+console.log("=== the banner clears the fixed settings panel (issue 74)");
+// CSS layout cannot be exercised by the DOM stubs; guard the rule that keeps the
+// right-aligned Approve/Decline buttons out from under .side-menu (z-index 20).
+const css = fs.readFileSync(path.join(__dirname, "..", "plugin", "style.css"), "utf8");
+const bannerRule = css.match(/\.priv-banner \{[^}]*\}/);
+check(".priv-banner reserves the side-menu border area like main does",
+      bannerRule && /margin: \.8rem 19\.75rem 0 1rem/.test(bannerRule[0]),
+      bannerRule && bannerRule[0]);
+check("and narrows below 64rem, where the panel is static",
+      /@media \(max-width: 64rem\) \{ \.priv-banner \{ margin-right: 1rem; \} \}/.test(css));
+
 console.log("\nSUMMARY: " + passed + " passed, " + failed + " failed");
 process.exit(failed ? 1 : 0);
