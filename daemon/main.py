@@ -3,13 +3,14 @@
     python3 -m daemon.main            # uses config.ini
     python3 -m daemon.main path.ini   # uses another file
 """
+import configparser
 import json
 import os
 import secrets
 import sys
 from datetime import datetime
 
-from . import config, control, db, docker_ro_proxy, mcp_http
+from . import config
 
 
 # ===== Log file (issue 20) =====
@@ -65,8 +66,39 @@ def open_log(path):
         return None
 
 
+def pre_log_path(path):
+    """[daemon] log_path with a bare parse, BEFORE the real config load (issue 70): the tee must
+    be up before config.load() can fail, or a bad config.ini prints its reason to stderr only -
+    the journal - and the page, which reads the log file, stays silent exactly when it matters.
+    Fallback: the documented default, the same value config.load() would settle on."""
+    try:
+        cp = configparser.ConfigParser()
+        cp.read(path or config.CONFIG)
+        return cp.get("daemon", "log_path", fallback="/var/log/cockpit-mcp.log").strip() \
+            or "/var/log/cockpit-mcp.log"
+    except Exception:
+        return "/var/log/cockpit-mcp.log"
+
+
 def main():
     path = sys.argv[1] if len(sys.argv) > 1 else None
+
+    # issue 70: the tee goes up FIRST, from a bare parse of log_path. A config.ini that fails
+    # validation used to print its reason to stderr only (the journal): the log file the page
+    # reads never saw a word of it. If the file cannot be opened at all, the daemon runs as
+    # before - warning on stderr, without the log.
+    logf = open_log(pre_log_path(path))
+    if logf is not None:
+        sys.stdout = _Tee(sys.stdout, logf)
+        sys.stderr = _Tee(sys.stderr, logf)
+
+    # issue 73: the runtime modules are imported HERE, after the tee is up. One of them (the
+    # chain reaching privilege/approval) was missing from a release zip, and the daemon died
+    # with an ImportError at import time - before any output existed, so the page's log stayed
+    # silent. Imported after the tee, even that traceback lands in the log file. config stays
+    # at module top: pre_log_path needs it, and config.py has been in every zip since phase 1.
+    from . import control, db, docker_ro_proxy, mcp_http
+
     print("[main] stage 1/5 config")
     cfg = config.load(path)
     if cfg is None:
@@ -74,11 +106,9 @@ def main():
         return 1
 
     print("[main] stage 2/5 log file")
-    logf = open_log(cfg["log_path"])
-    if logf is not None:
-        sys.stdout = _Tee(sys.stdout, logf)
-        sys.stderr = _Tee(sys.stderr, logf)
-        print(f"[main]   {cfg['log_path']}")
+    # no reopen: the tee above already writes this very file (pre_log_path and config.load
+    # settle on the same path); reopening would nest the tees and double-write every line.
+    print(f"[main]   {cfg['log_path']}")
 
     print("[main] stage 3/5 history database")
     con = db.connect(cfg["db_path"])

@@ -252,6 +252,36 @@ UNIT
         # restart, not start: su un servizio gia' attivo "start" e' un no-op e il processo
         # vecchio (col codice vecchio) continuerebbe a girare per sempre (issue 21).
         run "restart cockpit-mcp" systemctl restart cockpit-mcp.service
+        # issue 71: restart returns as soon as the process is FORKED (Type=simple): a daemon
+        # that dies right after - bad config, crash loop - must not be reported as installed.
+        # Give it ~1s to prove itself, then poll tightly with a short cap (AGENTS.md: check
+        # that the action actually started, fail fast, no fixed sleeps). Success = the unit is
+        # active AND the control socket the page dials exists. When it did not: [FAIL] plus the
+        # journal - the place a startup failure is written (issue 70 puts the reason in the log
+        # file too, but the journal is what the operator can read right here).
+        sleep 1
+        alive=0
+        i=0
+        while [ "$i" -lt 8 ]; do
+            if systemctl is-active --quiet cockpit-mcp.service \
+               && [ -S "$RUNDIR/daemon.sock" ]; then
+                alive=1
+                break
+            fi
+            sleep 0.25 2>/dev/null || sleep 1
+            i=$((i+1))
+        done
+        if [ "$alive" = 1 ]; then
+            say "cockpit-mcp is running and the control socket is there"
+        else
+            fail "cockpit-mcp is NOT running after the restart"
+            if command -v journalctl >/dev/null 2>&1; then
+                echo "           journalctl -u cockpit-mcp says why:"
+                journalctl -u cockpit-mcp -n 20 --no-pager 2>/dev/null | sed 's/^/           | /'
+            else
+                note "journalctl is not available; try: systemctl status cockpit-mcp"
+            fi
+        fi
     fi
 else
     note "systemd is not present; start the daemon yourself with: python3 -m daemon.main $CONF"

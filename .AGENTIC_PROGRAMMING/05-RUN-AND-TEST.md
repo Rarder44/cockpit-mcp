@@ -17,6 +17,8 @@ Drive it by hand:
     python3 tests/test_mcp_tools.py
     python3 tests/test_control_socket.py
     python3 tests/test_daemon_log.py   # log tee + log_path config default (issue 20)
+    python3 tests/test_daemon_startup_log.py  # startup failures reach the log file (issues 70+73)
+    python3 tests/test_config_no_sandbox.py   # a config.ini without [sandbox] still loads (issue 72)
     python3 tests/test_sandbox.py          # only meaningful as root
     python3 tests/test_docker_ro_proxy.py  # the read-only Docker proxy against a fake dockerd
     python3 tests/test_container_filter.py # the per-connection container filter (issue 52)
@@ -31,7 +33,7 @@ Drive it by hand:
     node    tests/test_plugin.js
     node    tests/test_update.js            # auto-update button logic, no network
     bash    tests/test_generate_install.sh  # release artifacts (writes dist/)
-    bash    tests/test_daemon_install.sh    # daemon lands in a daemon/ subdir, importable
+    bash    tests/test_daemon_install.sh    # daemon lands in a daemon/ subdir, importable; a dead daemon fails the install (issue 71)
 
 Plain scripts, no framework, one feature each, stopping at the first failure. Run only the test for
 what you touched.

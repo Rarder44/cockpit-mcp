@@ -101,8 +101,12 @@ def load(path=None):
             print(f"[config] user_name {cfg['user_name']!r} does not exist on this host; "
                   f"falling back to user_uid={cfg.get('user_uid')}", file=sys.stderr)
 
+    # the loop propagates a get() cast failure (get() already printed the reason). The exemption:
+    # user_uid/user_home are INTENTIONALLY None when there is no [sandbox] section - the else
+    # branch above fills them so a config.ini written before [sandbox] existed keeps working
+    # (issue 47 resolves the uid from user_name instead; sandbox.py treats None as no account).
     for k, v in cfg.items():
-        if v is None:
+        if v is None and k not in ("user_uid", "user_home"):
             return None
     assert cfg["http_port"] > 0 and cfg["http_port"] < 65536, \
         f"[config] http_port = {cfg['http_port']} is not a port number."

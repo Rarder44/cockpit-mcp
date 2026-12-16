@@ -39,18 +39,15 @@ files=(
     plugin/style.css
     plugin/icon.svg
     plugin/install.sh
-    daemon/__init__.py
-    daemon/main.py
-    daemon/config.py
-    daemon/db.py
-    daemon/control.py
-    daemon/sandbox.py
-    daemon/approval.py
-    daemon/executor.py
-    daemon/mcp_http.py
-    daemon/docker_ro_proxy.py
     config-DEFAULT.ini
 )
+# I moduli daemon vengono dal REPO (daemon/*.py), non da una lista congelata: la lista
+# esplicita si e' imbalsamata quando l'issue 67 ha aggiunto privilege.py e ogni zip di
+# release da li' in poi ha spedito un daemon a cui mancava un modulo che importa (issue
+# 73 - la stessa classe dell'issue 44: v30 senza docker_ro_proxy.py). Il test
+# (tests/test_generate_install.sh) controlla lo zip contro i daemon/*.py del repo: il
+# generatore deve seguire il repo, non una lista.
+for f in daemon/*.py; do files+=("$f"); done
 
 for f in "${files[@]}"; do
     [ -f "$f" ] || { echo "Manca $f" >&2; exit 1; }

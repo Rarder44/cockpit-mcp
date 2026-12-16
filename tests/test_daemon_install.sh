@@ -59,5 +59,66 @@ check "the old 'leaving it alone' is gone" \
 sh -n plugin/install.sh
 check "install.sh is valid POSIX sh" $?
 
+# ===== issue 71: a daemon that does not STAY up must fail the install =====
+# `systemctl restart` returns 0 the moment the process is forked (Type=simple): the script must
+# verify the service is still active AND the control socket exists afterwards, and when it is
+# not, dump the journal into the transcript. Functional run with fake bins: pretend root, a
+# DEAD systemctl, a journalctl with a marker, a dnf that succeeds. No root, no network (the
+# sibling daemon/ path is taken), the real mkdir/chown/groupadd steps fail harmlessly as a
+# plain user; ~4s.
+FAKE="$WORK/fake71"
+mkdir -p "$FAKE"
+FAKE_LOG="$FAKE/calls.log"
+cat > "$FAKE/id" <<'EOF'
+#!/bin/sh
+case "$*" in
+    "-u cockpit-mcp") echo 12345 ;;
+    "-gn cockpit-mcp") echo cockpit-mcp ;;
+    *) echo 0 ;;
+esac
+EOF
+cat > "$FAKE/systemctl" <<'EOF'
+#!/bin/sh
+echo "systemctl $*" >> "$FAKE_LOG"
+case "$1" in
+    is-active) exit 1 ;;   # the daemon is DEAD: it died right after the fork
+    *) exit 0 ;;
+esac
+EOF
+cat > "$FAKE/journalctl" <<'EOF'
+#!/bin/sh
+echo "fake-journal-marker: the daemon died at startup"
+EOF
+cat > "$FAKE/dnf" <<'EOF'
+#!/bin/sh
+exit 0
+EOF
+chmod +x "$FAKE/id" "$FAKE/systemctl" "$FAKE/journalctl" "$FAKE/dnf"
+
+CONF71="$WORK/conf71.ini"
+cat > "$CONF71" <<EOF
+[daemon]
+socket_path = /run/cockpit-mcp/daemon.sock
+[sandbox]
+user_name = cockpit-mcp
+user_home = /home/cockpit-mcp
+EOF
+
+OUT3=$(PATH="$FAKE:$PATH" FAKE_LOG="$FAKE_LOG" DDEST="$WORK/dest3" \
+    sh plugin/install.sh --config "$CONF71" 2>&1)
+RC3=$?
+check "the dead daemon is reported, not passed over" \
+    $(echo "$OUT3" | grep -q "cockpit-mcp is NOT running after the restart"; echo $?)
+check "the install exits non-zero for it" \
+    $( [ "$RC3" != 0 ]; echo $?)
+check "the journal is dumped into the transcript" \
+    $(echo "$OUT3" | grep -q "fake-journal-marker"; echo $?)
+check "the service state was actually queried" \
+    $(grep -q "is-active" "$FAKE_LOG"; echo $?)
+# and the script still carries the static markers of the check
+check "it verifies is-active and the control socket" \
+    $(grep -q 'systemctl is-active' plugin/install.sh \
+      && grep -q 'daemon.sock' plugin/install.sh; echo $?)
+
 echo
 echo "SUMMARY: $passed passed, 0 failed"
