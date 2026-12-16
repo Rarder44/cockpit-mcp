@@ -25,6 +25,7 @@ Drive it by hand:
     python3 tests/test_approval.py
     python3 tests/test_privilege.py       # privilege requests (issue 67), no root/docker needed
     node    tests/test_plugin_priv.js     # the privilege-request banner (issue 67)
+    node    tests/test_install_probe.js   # the daemon-down Install probe (issue 68)
     python3 tests/test_identity.py
     python3 tests/test_integration.py
     node    tests/test_plugin.js

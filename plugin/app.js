@@ -122,29 +122,53 @@ function showDown(why) {
     findInstaller();
 }
 
-// Probe the known locations. Reading is harmless; the install only happens when the operator
-// presses the button, because installing a root service must never be silent.
+// Probe the known locations. The install only happens when the operator presses the button,
+// because installing a root service must never be silent.
+// Issue 68: the probe is `test -f` through a spawn, NOT cockpit.file(path).read(): on the
+// cockpit Python bridge a read of a MISSING file RESOLVES with empty content (the fsread1
+// channel answers {'tag': '-'} on FileNotFoundError), so the old read-probe "succeeded"
+// everywhere, the LAST candidate always won data-path, and on hosts where the plugin lives in
+// /usr/share the Install button clicked a /usr/local/share path that does not exist. A spawn
+// rejects on a non-zero exit, so resolve/reject really means exists/missing. FIRST hit wins:
+// the candidate order IS the preference.
+function probeInstaller(path) {
+    try {
+        cockpit.spawn(["test", "-f", path], { err: "message" }).then(function () {
+            var btn = $("install-btn");
+            if (btn && !btn.getAttribute("data-path")) {
+                btn.setAttribute("data-path", path);
+                btn.title = path;
+            }
+        }, function () { /* this location does not exist, try the next */ });
+    } catch (e) { /* the spawn did not even start: this location is out, try the next */ }
+}
+
 function findInstaller() {
-    var candidates = INSTALL_CANDIDATES.slice();
+    INSTALL_CANDIDATES.forEach(probeInstaller);
+    // The user-local install, probed when cockpit.user() answers. It used to be pushed onto the
+    // candidate list INSIDE the .then(), after the synchronous forEach had already iterated -
+    // so it was never probed at all (issue 68).
     if (cockpit && cockpit.user) {
         try { cockpit.user().then(function (u) {
-            if (u && u.home) candidates.push(u.home + "/.local/share/cockpit/cockpit-mcp/install.sh");
+            if (u && u.home) probeInstaller(u.home + "/.local/share/cockpit/cockpit-mcp/install.sh");
         }); } catch (e) { /* not fatal: we just may not find a user-local install */ }
     }
-    candidates.forEach(function (path) {
-        try {
-            cockpit.file(path).read().then(function () {
-                $("install-btn").setAttribute("data-path", path);
-                $("install-btn").title = path;
-            }, function () { /* this location does not exist, try the next */ });
-        } catch (e) { /* same */ }
-    });
 }
 
 function doInstall() {
     var path = $("install-btn").getAttribute("data-path");
-    if (!path) { $("banner").innerHTML += " <em>(installer not found; install the plugin "
-        + "directory first)</em>"; return; }
+    if (!path) {
+        // No known location has install.sh: say so, and hand over the release one-liner when
+        // the repo is known, instead of a dead end (issue 68).
+        var url = UPDATE_REPO
+            ? "curl -fsSL https://github.com/" + UPDATE_REPO + "/releases/latest/download/install.sh | sudo sh"
+            : "";
+        $("banner").innerHTML += " <em>(installer not found in the known package directories; "
+            + "install the plugin directory first"
+            + (url ? ", or run the release installer from a terminal: " + esc(url) : "")
+            + ")</em>";
+        return;
+    }
     $("install-btn").disabled = true;
     $("install-btn").textContent = "Installing...";
     // superuser "try": run as root if we can, and carry on if we cannot, so the failure is visible
