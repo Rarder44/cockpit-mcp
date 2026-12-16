@@ -62,6 +62,25 @@ CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+
+-- Privilege requests (issue 67): the model asks the operator for a permission it lacks; the
+-- operator decides on the page. Own table on purpose: these are NOT command approvals, and the
+-- two zones must never be confused. conn_id is the connections row of the caller (NULL for the
+-- system token / the no-token default, whose grants apply system-wide).
+CREATE TABLE IF NOT EXISTS priv_requests (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at  REAL    NOT NULL,
+    connection  TEXT    NOT NULL DEFAULT 'default',
+    conn_id     INTEGER,
+    tier        TEXT    NOT NULL,
+    kind        TEXT    NOT NULL,
+    target      TEXT,
+    reason      TEXT,
+    status      TEXT    NOT NULL DEFAULT 'pending',
+    decided_at  REAL,
+    note        TEXT
+);
+CREATE INDEX IF NOT EXISTS priv_status ON priv_requests (status);
 """
 
 _INSERT_CALL = (
@@ -87,8 +106,12 @@ def connect(path):
         # issue 52 migration: CREATE TABLE IF NOT EXISTS never touches an existing table, so the
         # three new columns are added by hand on old databases.
         have = [r["name"] for r in con.execute("PRAGMA table_info(connections)")]
+        # issue 67: extra_writable holds the JSON list of paths a granted privilege request added
+        # for THIS connection; docker_access marks the sockets as exposed to it alone.
         for col, ddl in (("read_list", "TEXT"), ("write_list", "TEXT"),
-                         ("can_create", "INTEGER NOT NULL DEFAULT 0")):
+                         ("can_create", "INTEGER NOT NULL DEFAULT 0"),
+                         ("extra_writable", "TEXT"),
+                         ("docker_access", "INTEGER NOT NULL DEFAULT 0")):
             if col not in have:
                 con.execute(f"ALTER TABLE connections ADD COLUMN {col} {ddl}")
         con.commit()
@@ -294,3 +317,127 @@ def connection_count(con):
             return con.execute("SELECT COUNT(*) FROM connections").fetchone()[0]
     except Exception:
         return 0
+
+
+# ===== privilege requests (issue 67) =====
+
+def add_priv_request(con, connection, conn_id, tier, kind, target, reason):
+    """Insert a pending privilege request. An identical PENDING request (same connection, kind,
+    target, reason) is not created twice: its id comes back instead, so the model waits on the
+    one already on the operator's screen. Returns the row id, or -1."""
+    try:
+        with _LOCK:
+            dup = con.execute(
+                "SELECT id FROM priv_requests WHERE status='pending' AND connection=? "
+                "AND kind=? AND target IS ? AND reason IS ?",
+                (connection, kind, target, reason)).fetchone()
+            if dup:
+                return dup["id"]
+            cur = con.execute(
+                "INSERT INTO priv_requests (created_at, connection, conn_id, tier, kind, target, "
+                "reason) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (time.time(), connection, conn_id, tier, kind, target, reason))
+            con.commit()
+            return cur.lastrowid
+    except Exception as e:
+        print(f"[db] cannot insert privilege request: {e}", file=sys.stderr)
+        return -1
+
+
+def get_priv_request(con, row_id):
+    """One privilege request as a dict, or None."""
+    try:
+        with _LOCK:
+            r = con.execute("SELECT * FROM priv_requests WHERE id=?", (row_id,)).fetchone()
+        return dict(r) if r else None
+    except Exception as e:
+        print(f"[db] cannot read privilege request {row_id}: {e}", file=sys.stderr)
+        return None
+
+
+def priv_pending(con):
+    """Every pending privilege request, oldest first, as dicts. Returns [] on failure."""
+    try:
+        with _LOCK:
+            rows = con.execute("SELECT * FROM priv_requests WHERE status='pending' "
+                               "ORDER BY id").fetchall()
+        return [dict(r) for r in rows]
+    except Exception as e:
+        print(f"[db] cannot list privilege requests: {e}", file=sys.stderr)
+        return []
+
+
+def set_priv_decision(con, row_id, status, note=None):
+    """Record the operator's decision (or the timeout). Returns True on success."""
+    try:
+        with _LOCK:
+            con.execute("UPDATE priv_requests SET status=?, note=?, decided_at=? WHERE id=?",
+                        (status, note, time.time(), row_id))
+            con.commit()
+        return True
+    except Exception as e:
+        print(f"[db] cannot set decision on privilege request {row_id}: {e}", file=sys.stderr)
+        return False
+
+
+def add_conn_privilege(con, conn_id, kind, value):
+    """Apply one approved grant to a connection row (issue 67's connection scope). kind: one of
+    writable_path / docker_sockets / create_containers / container_read / container_write.
+    Returns True on success; an unknown kind or a missing row is False, logged, never raised."""
+    try:
+        with _LOCK:
+            if kind == "writable_path":
+                r = con.execute("SELECT extra_writable FROM connections WHERE id=?",
+                                (conn_id,)).fetchone()
+                if r is None:
+                    return False
+                try:
+                    paths = json.loads(r["extra_writable"] or "[]")
+                except Exception:
+                    paths = []
+                if not isinstance(paths, list):
+                    paths = []
+                if value not in paths:
+                    paths.append(value)
+                con.execute("UPDATE connections SET extra_writable=? WHERE id=?",
+                            (json.dumps(paths), conn_id))
+            elif kind == "docker_sockets":
+                con.execute("UPDATE connections SET docker_access=1 WHERE id=?", (conn_id,))
+            elif kind == "create_containers":
+                con.execute("UPDATE connections SET can_create=1 WHERE id=?", (conn_id,))
+            elif kind in ("container_read", "container_write"):
+                col = "read_list" if kind == "container_read" else "write_list"
+                r = con.execute(f"SELECT {col} FROM connections WHERE id=?", (conn_id,)).fetchone()
+                if r is None:
+                    return False
+                entries = _entries((r[0] or "").split(","))
+                e = value.strip().lstrip("/")
+                if e and e not in entries:
+                    entries.append(e)
+                con.execute(f"UPDATE connections SET {col}=? WHERE id=?",
+                            (", ".join(entries), conn_id))
+            else:
+                print(f"[db] unknown privilege kind {kind!r}", file=sys.stderr)
+                return False
+            con.commit()
+            return True
+    except Exception as e:
+        print(f"[db] cannot grant {kind} to connection {conn_id}: {e}", file=sys.stderr)
+        return False
+
+
+def _entries(parts):
+    """A comma list entry by entry, cleaned (same vocabulary as the page's text inputs)."""
+    return [p.strip().lstrip("/") for p in parts if p.strip()]
+
+
+def conn_extra_writable(conn):
+    """The granted writable paths of a connection row, as a list. The row may be None, the column
+    may be NULL or corrupt: [] in every one of those cases (a grant must never break a run)."""
+    if not conn:
+        return []
+    try:
+        paths = json.loads(conn.get("extra_writable") or "[]")
+    except Exception:
+        return []
+    return [p for p in paths if isinstance(p, str) and p.strip()] if isinstance(paths, list) else []

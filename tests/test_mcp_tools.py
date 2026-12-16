@@ -87,7 +87,9 @@ check("the server still works afterwards",
 print("=== tool discovery")
 status, res = rpc("tools/list")
 names = [t["name"] for t in (res or {}).get("result", {}).get("tools", [])]
-check("tools/list returns the three tools", names == ["run_command", "download_file", "upload_file"],
+# issue 67 added request_privilege: the model asks the operator for a permission it lacks
+check("tools/list returns the four tools",
+      names == ["run_command", "download_file", "upload_file", "request_privilege"],
       f"got {names}")
 tool = (res or {}).get("result", {}).get("tools", [{}])[0]
 check("the schema requires argv", tool.get("inputSchema", {}).get("required") == ["argv"])

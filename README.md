@@ -12,6 +12,10 @@ a human decides.
 - **Container access off by default** — when enabled it is a read-only, filtered Docker/Podman
   proxy (never the real socket), and you can restrict which containers the model may touch.
 - **Approval mode** — each command can wait for a human approve/reject on the page.
+- **Privilege requests** — when the model needs a permission it lacks (write to a folder, the
+  container sockets, creating containers, access to one container), it can ask; a yellow banner
+  on the page shows the request and you accept or decline. Grants apply to the requesting
+  connection only.
 - **Full history** — every command, output, tier and decision, searchable on the page.
 - **File transfer** — `download_file` / `upload_file`, scoped by tier.
 

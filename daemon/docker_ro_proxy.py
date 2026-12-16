@@ -33,6 +33,8 @@ import sys
 import threading
 import time
 
+from . import db
+
 # The real daemons' sockets - same constants the sandbox masks with /dev/null when hidden.
 TARGET_SOCK = "/run/docker.sock"
 PODMAN_SOCK = "/run/podman/podman.sock"   # podman system service; may not exist at all
@@ -830,6 +832,10 @@ def sock_for(cfg, api, conn=None):
     if not _filtered(conn):
         return shared
     key = (api, conn.get("id"))
+    # issue 67: the create-time bind allowlist is the writable-paths list PLUS what a granted
+    # privilege request added for this connection - a created container may bind-mount exactly
+    # the folders its caller may write to.
+    roots = list(cfg.get("writable_paths") or ()) + db.conn_extra_writable(conn)
     with _PER_LOCK:
         if key in _PER_CONN:
             return _PER_CONN[key].path
@@ -842,14 +848,14 @@ def sock_for(cfg, api, conn=None):
                           filt=ContainerFilter("podman", PODMAN_SOCK, conn.get("read_list"),
                                                conn.get("write_list"), conn.get("can_create"),
                                                PODMAN_ALLOWED_PATH,
-                                               bind_roots=cfg.get("writable_paths")))
+                                               bind_roots=roots))
             else:
                 p = Proxy(sock_conn_path(cfg, conn["id"]), TARGET_SOCK,
                           name=f"docker-{conn.get('name', key[1])}",
                           filt=ContainerFilter("docker", TARGET_SOCK, conn.get("read_list"),
                                                conn.get("write_list"), conn.get("can_create"),
                                                ALLOWED_PATH,
-                                               bind_roots=cfg.get("writable_paths")))
+                                               bind_roots=roots))
         except OSError as e:
             print(f"[{api}-ro] cannot start the per-connection proxy for {conn.get('name')}: {e}",
                   file=sys.stderr)

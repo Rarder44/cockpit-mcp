@@ -23,6 +23,8 @@ Drive it by hand:
     python3 tests/test_user_name.py        # the dedicated sandbox account name resolves to a uid
     python3 tests/test_file_tools.py       # the download/upload MCP tools through the tier sandbox
     python3 tests/test_approval.py
+    python3 tests/test_privilege.py       # privilege requests (issue 67), no root/docker needed
+    node    tests/test_plugin_priv.js     # the privilege-request banner (issue 67)
     python3 tests/test_identity.py
     python3 tests/test_integration.py
     node    tests/test_plugin.js
@@ -122,5 +124,6 @@ live in `tools/remote.env` (gitignored; copy `tools/remote.env.example` and fill
 |---|---|
 | anything in the bwrap argument list | `tools/sandbox-test.sh` as root |
 | the tier definitions | `tools/sandbox-test.sh` as root, then the per-tier write attempts |
+| the privilege-request feature | `python3 tests/test_privilege.py` + `node tests/test_plugin_priv.js`; sandbox changes to the expose/writable logic also need `tools/sandbox-test.sh` as root |
 | capability drops | `tools/probe-capkill-remote.sh` |
 | the target machine or its packages | `tools/remote-sandbox-test.sh` |

@@ -47,6 +47,8 @@ var POL_MS = 3000;          // the operator asked for 3s; safe because re-render
 var writablePaths = [];     // issue 60: the filesystem's writable-path exceptions, mirrored from
                             // the settings reply; the gear window edits them, Save persists them
 var pending = {};        // id -> call, the ones waiting for a human
+var privReqs = {};       // id -> privilege request, the ones waiting for a decision (issue 67):
+                         // its own zone, its own banner - never mixed with the command approvals
 var reasonFor = {};      // id -> the text typed in the reason box
 var detailData = {};     // id -> the full call (output included), fetched on first expand
 var detailRequested = {}; // id -> the get for it is already in flight or done (issue 38)
@@ -89,6 +91,9 @@ function connect() {
         // command from the MCP server shows up - with its buttons - without a reload.
         send({ cmd: "watch" });
         send({ cmd: "pending" });
+        // issue 67: the privilege requests that may already be waiting, so the banner is right
+        // on load - same pattern as the pending fetch above.
+        send({ cmd: "priv_requests" });
         load();
         loadLog();
     });
@@ -375,6 +380,10 @@ function onLine(text) {
         // swallow every approval.
         if (msg.event === "pending") { pending[msg.id] = msg; render(); }
         else if (msg.event === "resolved") { delete pending[msg.id]; render(); load(); }
+        // issue 67: privilege requests have their own events and their own banner; they never
+        // touch the approvals map, so the two zones cannot leak into each other.
+        else if (msg.event === "priv_pending") { privReqs[msg.id] = msg; renderPriv(); }
+        else if (msg.event === "priv_resolved") { delete privReqs[msg.id]; renderPriv(); }
         // issue 39: the command has finished running. "resolved" only said WHEN it was decided;
         // this is when the row carries its final exit code and output. Drop the cached detail so
         // an expanded row refetches, then re-read the history.
@@ -389,6 +398,12 @@ function onLine(text) {
             pending = {};
             (msg.calls || []).forEach(function (c) { pending[c.id] = c; });
             render();
+        }
+        // issue 67: the connect-time privilege-request fetch: same shape as "pending" above
+        else if (msg.kind === "priv_requests") {
+            privReqs = {};
+            (msg.requests || []).forEach(function (r) { privReqs[r.id] = r; });
+            renderPriv();
         }
         else if (msg.calls) { calls = msg.calls; render(); }
         else if (msg.call && msg.call) { detailData[msg.call.id] = msg.call; render(); }
@@ -570,6 +585,50 @@ function renderApprovals() {
 function render() {
     renderCalls();
     renderApprovals();
+    renderPriv();
+}
+
+// ===== Privilege requests (issue 67) =====
+//
+// The model asked for a permission it lacks. Its own yellow banner under the top bar, visible
+// only while at least one request waits. Deliberately unlike the task-approval card: the words
+// say "permission", the buttons say Approve/Decline (no bare glyphs), and each row spells out
+// WHAT would be granted and to whom - so an over-broad grant cannot slip through by confusion.
+
+var PRIV_KIND_TEXT = {
+    writable_path:     function (r) { return "write access to " + (r.target || "?"); },
+    docker_sockets:    function () { return "expose the Docker/Podman sockets to the sandbox"; },
+    create_containers: function () { return "create containers and pull images"; },
+    container_read:    function (r) { return "read access to " + (r.target || "?"); },
+    container_write:   function (r) { return "read-write access to " + (r.target || "?"); },
+};
+
+function renderPriv() {
+    var ids = Object.keys(privReqs);
+    $("priv-banner").hidden = ids.length === 0;
+    var html = "";
+    ids.forEach(function (id) {
+        var r = privReqs[id];
+        var say = PRIV_KIND_TEXT[r.kind] || function () { return r.kind; };
+        var scope = r.scope || (r.conn_id ? "connection" : "system");
+        var from = scope === "system"
+            ? "from the system token — applies system-wide"
+            : "from \u201c" + esc(r.connection) + "\u201d — this connection only";
+        html += '<div class="priv-row" data-id="' + esc(id) + '">'
+             +  '<span class="chip chip-warn">' + esc(r.kind) + "</span> "
+             +  '<span class="priv-what">' + esc(say(r)) + "</span>"
+             +  (r.reason ? ' <span class="priv-why" title="the model\u2019s reason">\u201c'
+                           + esc(r.reason) + "\u201d</span>" : "")
+             +  '<span class="priv-from">' + esc(from) + " · " + esc(r.tier || "") + "</span>"
+             +  '<span class="priv-actions">'
+             +    '<button class="appr-ok" data-act="priv-approve" data-id="' + esc(id)
+             +      '" title="Grant this privilege">Approve</button>'
+             +    '<button class="appr-no" data-act="priv-decline" data-id="' + esc(id)
+             +      '" title="Refuse this privilege">Decline</button>'
+             +  "</span>"
+             +  "</div>";
+    });
+    $("priv-list").innerHTML = html;
 }
 
 //NOTE: renderConns and the MCP clients handlers were removed at the operator's request (the
@@ -778,6 +837,17 @@ function attachEvents() {
         } else {
             onRowAction(act, id, btn);
         }
+    });
+
+    // issue 67: privilege decisions - own commands, own zone. Declining carries no reason box:
+    // the banner stays a quick decision, and the model is told plainly "declined by the operator".
+    $("priv-list").addEventListener("click", function (e) {
+        var btn = e.target.closest("button[data-act]");
+        if (!btn) return;
+        var act = btn.getAttribute("data-act");
+        if (act !== "priv-approve" && act !== "priv-decline") return;
+        send({ cmd: "priv_decide", id: Number(btn.getAttribute("data-id")),
+               decision: act === "priv-approve" ? "approved" : "declined" });
     });
 
     $("calls").addEventListener("click", function (e) {

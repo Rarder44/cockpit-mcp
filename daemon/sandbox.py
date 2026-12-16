@@ -35,7 +35,7 @@ import shlex
 import shutil
 import sys
 
-from . import docker_ro_proxy
+from . import db, docker_ro_proxy
 
 # Live interfaces rather than files. A read-only mount has been shown not to stop unix socket
 # connect(), so the system bus has to be hidden, not merely made read-only.
@@ -192,8 +192,10 @@ def build(argv, tier, cfg, uid=None, conn=None):
             "--ro-bind", "/", "/",
             "--dev", "/dev",
             "--tmpfs", "/tmp"]
-    # extra writable paths the operator declared; /tmp is already covered above
-    for p in cfg.get("writable_paths", []):
+    # extra writable paths the operator declared, plus what a granted privilege request added
+    # for THIS caller (issue 67: the connection's extra_writable column); /tmp is already covered
+    # above. Same isdir guard: a path that does not exist is skipped silently, as asked.
+    for p in list(cfg.get("writable_paths", [])) + db.conn_extra_writable(conn):
         p = p.strip()
         if p and p != "/tmp" and os.path.isdir(p):
             base += ["--bind", p, p]
@@ -206,7 +208,10 @@ def build(argv, tier, cfg, uid=None, conn=None):
     # socket. Fail-closed: if the proxy is not running, mask instead of exposing the real thing.
     # issue 48: podman is masked PER ENTRY even when enabled; only a real service socket gets
     # the proxy, everything else in the directory stays hidden.
-    if not cfg.get("expose_container_sockets"):
+    # issue 67: a granted docker_sockets privilege exposes the sockets to THAT connection alone,
+    # even with the global switch off - through the shared proxy, so it carries the system policy.
+    expose = bool(cfg.get("expose_container_sockets")) or bool(conn and conn.get("docker_access"))
+    if not expose:
         base += _container_socket_masks()
     else:
         if os.path.exists(DOCKER_SOCK):

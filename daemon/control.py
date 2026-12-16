@@ -23,6 +23,8 @@ uses for podman.socket) and speaks one JSON object per line: a request in, a res
     {"cmd": "container_list"}                      what the daemons run, for the Docker section
     {"cmd": "container_policy"} / {"cmd": "set_container_policy", "policy": {...}}
                                                    the system-wide per-container policy
+    {"cmd": "priv_requests"}                       privilege requests waiting for the operator
+    {"cmd": "priv_decide", "id": 4, "decision": "approved"|"declined", "reason": "..."}
 
 `watch` exists so the page does not poll: the daemon pushes "pending", "resolved" (decision made)
 and "done" (the row is final, carries its exit code) events as they happen. cockpit issue #12580
@@ -37,7 +39,7 @@ import threading
 
 import secrets
 
-from . import approval, db, docker_ro_proxy
+from . import approval, db, docker_ro_proxy, privilege
 
 db_TIERS = ("read_only", "user", "admin")
 db_MODES = ("auto", "approval")
@@ -222,6 +224,33 @@ def handle_line(line, ctx, conn=None):
             docker_ro_proxy.apply_policy(clean, ctx["cfg"].get("writable_paths"))
             return json.dumps({"ok": True, "kind": "container_policy", "policy": clean})
 
+        # ===== privilege requests (issue 67): the model asks the operator for a permission.
+        # Separate from the command approvals above on purpose - different ids, different table,
+        # different events - so the two decision zones can never be confused.
+        if cmd == "priv_requests":
+            rows = db.priv_pending(ctx["con"])
+            return json.dumps({"ok": True, "kind": "priv_requests",
+                               "requests": [_priv_slim(r) for r in rows]})
+        if cmd == "priv_decide":
+            row_id = int(req.get("id", 0))
+            decision = req.get("decision")
+            if decision not in ("approved", "declined"):
+                return json.dumps({"ok": False, "error": "decision must be approved or declined"})
+            row = db.get_priv_request(ctx["con"], row_id)
+            if row is None or row["status"] != "pending":
+                # stale: timed out, or decided already. Not an error the page must act on.
+                return json.dumps({"ok": False, "error": f"no pending privilege request {row_id}"})
+            reason = (req.get("reason") or "").strip()
+            # the grant is applied HERE, before the parked thread is woken: when the model reads
+            # its outcome the privilege is already in effect
+            note = privilege.apply_grant(ctx, row) if decision == "approved" \
+                else (reason or "declined by the operator")
+            db.set_priv_decision(ctx["con"], row_id, decision, note)
+            privilege.QUEUE.resolve(row_id)
+            broadcast({"event": "priv_resolved", "id": row_id, "decision": decision, "note": note})
+            print(f"[privilege] request {row_id} {decision} by the operator: {note}")
+            return json.dumps({"ok": True, "id": row_id, "decision": decision, "note": note})
+
         if cmd == "watch":
             if conn is None:
                 return json.dumps({"ok": False, "error": "watch needs a connection"})
@@ -264,6 +293,15 @@ def _slim(row, full=False):
     if full:
         out["output"] = row["output"]
         out["cwd"] = row["cwd"]
+    return out
+
+
+def _priv_slim(row):
+    """A privilege request as the page wants it: they are small, everything goes. "scope" is the
+    grant's reach - a named connection's row, or the whole system for the system token."""
+    out = {k: row[k] for k in ("id", "created_at", "connection", "conn_id", "tier", "kind",
+                               "target", "reason", "status")}
+    out["scope"] = "connection" if row["conn_id"] else "system"
     return out
 
 

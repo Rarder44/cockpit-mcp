@@ -41,6 +41,29 @@
         </div>
     </header>
 
+    <!-- Privilege requests (issue 67): the model asked the operator for a permission it lacks.
+         Visible ONLY while at least one request waits - no request, no zone. Deliberately NOT
+         the task-approval look (that lives at the bottom of the page): its own yellow banner,
+         its own triangle icon, its own Approve/Decline words, so the two decisions can never be
+         confused and an over-broad grant cannot slip through by accident. -->
+    <div id="priv-banner" class="priv-banner" hidden>
+        <div class="priv-head">
+            <!-- the warning triangle with the big exclamation mark: 36px, the size the operator
+                 asked for (30-40) so it reads as "dangerous" from across the room -->
+            <svg class="priv-icon" viewBox="0 0 24 24" width="36" height="36" aria-hidden="true">
+                <path d="M12 2.2 C12.5 2.2 12.93 2.48 13.16 2.92 L22.62 20.42 C23.06 21.24 22.47 22.2 21.54 22.2 L2.46 22.2 C1.53 22.2 0.94 21.24 1.38 20.42 L10.84 2.92 C11.07 2.48 11.5 2.2 12 2.2 Z"
+                      fill="#f6c445" stroke="#9a6700" stroke-width="1.3" stroke-linejoin="round"/>
+                <rect x="10.8" y="7.4" width="2.4" height="7.6" rx="1.2" fill="#5d4600"/>
+                <circle cx="12" cy="18.2" r="1.5" fill="#5d4600"/>
+            </svg>
+            <div class="priv-headtext">
+                <b>Privilege request &mdash; the model needs your permission</b>
+                <span class="hint">these are permissions, not commands: the model is waiting for your decision</span>
+            </div>
+        </div>
+        <div id="priv-list" class="priv-list"></div>
+    </div>
+
     <!-- Only for things that need the operator: daemon down (install offer), missing runtime.
          Hidden the moment the daemon answers. -->
     <div id="banner" class="banner banner-down" hidden></div>

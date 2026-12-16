@@ -11,7 +11,7 @@ import base64
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import approval, control, db, executor
+from . import approval, control, db, executor, privilege
 
 PROTOCOL_VERSION = "2025-06-18"
 SERVER_INFO = {"name": "cockpit-mcp", "title": "Cockpit MCP", "version": "0.1.0"}
@@ -61,6 +61,39 @@ TOOLS = [{
             "content_b64": {"type": "string", "description": "The whole file, base64-encoded"},
         },
         "required": ["path", "content_b64"],
+    },
+}, {
+    "name": "request_privilege",
+    "description": (
+        "Ask the human operator for a privilege this connection does not have. Use it when a "
+        "command fails because of a restriction, or when you know you will need a permission "
+        "you lack (creating a container, writing to a folder, seeing a container the logs "
+        "mention but the sandbox hides). The request waits for the operator's decision and the "
+        "reply says granted, declined (with the reason) or timeout - on timeout you may ask "
+        "again later. The grant applies to the calling connection; requests from the system "
+        "token apply system-wide. Kinds: writable_path (arg: path), docker_sockets, "
+        "create_containers, container_read and container_write (arg: target - a container "
+        "name, an id prefix or a compose project name). Always give a reason: it is what the "
+        "operator decides on."
+    ),
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "kind": {
+                "type": "string",
+                "enum": ["writable_path", "docker_sockets", "create_containers",
+                         "container_read", "container_write"],
+                "description": "what the request is for",
+            },
+            "path": {"type": "string",
+                     "description": "Absolute path, for writable_path, e.g. /srv/data"},
+            "target": {"type": "string",
+                       "description": "Container name, id prefix or compose project, for "
+                                      "container_read / container_write"},
+            "reason": {"type": "string",
+                       "description": "Why you need it, in one sentence - shown to the operator"},
+        },
+        "required": ["kind"],
     },
 }]
 
@@ -218,6 +251,11 @@ class Handler(BaseHTTPRequestHandler):
     def _handle_call(self, params, msg_id):
         name = params.get("name")
         args = params.get("arguments") or {}
+        if name == "request_privilege":
+            # issue 67: no history row, no sandbox - it parks on the privilege queue until the
+            # page decides, and the outcome is a tool result like every other tool's
+            self._handle_privilege(args, msg_id)
+            return
         if name not in ("run_command", "download_file", "upload_file"):
             self._rpc_error(-32602, f"unknown tool: {name}", msg_id)
             return
@@ -331,6 +369,35 @@ class Handler(BaseHTTPRequestHandler):
         self._rpc(200, {"content": [{"type": "text",
                                      "text": json.dumps(payload, ensure_ascii=False)}],
                         "isError": res.exit_code != 0}, msg_id)
+
+
+    def _handle_privilege(self, args, msg_id):
+        """request_privilege (issue 67). Identity first, like every other call: an unauthorised
+        caller gets nothing parked. The outcome (granted/declined/timeout) is a tool RESULT, so
+        the model reacts to it instead of seeing a broken call."""
+        ctx = self.server.ctx
+        ident = self._identity()
+        if ident is None:
+            print(f"[mcp] refused a privilege request from {self.client_address[0]}: "
+                  f"no valid token")
+            self._rpc_error(-32001, "unauthorised: no valid token", msg_id, http=401)
+            return
+        tier, mode, conn_name, conn_row = ident
+        kind = args.get("kind")
+        path = args.get("path")
+        target = args.get("target")
+        reason = args.get("reason")
+        reason = reason.strip() if isinstance(reason, str) and reason.strip() else None
+        row_id, status, note = privilege.request(ctx, tier, conn_name, conn_row,
+                                                 kind, path, target, reason)
+        payload = {"status": status, "note": note, "kind": kind}
+        if row_id > 0:
+            payload["request_id"] = row_id
+        if status == "granted":
+            payload["message"] = note or "the operator granted the privilege"
+        self._rpc(200, {"content": [{"type": "text",
+                                     "text": json.dumps(payload, ensure_ascii=False)}],
+                        "isError": status != "granted"}, msg_id)
 
 
 def serve(cfg, con):

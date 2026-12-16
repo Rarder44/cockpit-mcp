@@ -52,6 +52,17 @@ private `/proc` plus the `/proc/sys` re-bind close the issue 53 escape without r
 measured sysctl hole, and the D-Bus punch must be conditional because bwrap aborts when a
 mountpoint does not exist.
 
+## How the model asks for more (privilege requests, issue 67)
+
+A restriction the model hits (read-only, hidden sockets, no container rights) does not have to be
+a dead end: the `request_privilege` tool parks a request for the operator, who sees it in a yellow
+banner (triangle icon, own zone, hidden when nothing waits) and accepts or declines. Five kinds —
+write access to a folder, exposing the Docker/Podman sockets, creating containers, read and
+read-write access to one container or a compose project — each maps to an existing enforcement
+point, so no new containment concept exists. The grant lands on the caller's scope only: a named
+connection's row, or system-wide for the system token. The request times out like an approval if
+nobody answers, and the model is told plainly what happened.
+
 ## Where to read next
 
 - `ROADMAP.md` — what to build, in what order, and what is already settled.
