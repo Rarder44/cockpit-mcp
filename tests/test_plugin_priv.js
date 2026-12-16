@@ -125,6 +125,29 @@ check("one resolved: the other row stays", get("priv-banner").hidden === false &
 fire("message", JSON.stringify({ event: "priv_resolved", id: 2, decision: "declined" }));
 check("the last one gone: the whole zone hides", get("priv-banner").hidden === true);
 
+console.log("=== an approved grant refreshes the gear without closing it (issue 75)");
+get("paths-win").hidden = false;          // the operator has the gear window open
+clearSent();
+fire("message", JSON.stringify({ event: "priv_resolved", id: 1, decision: "approved",
+                                 note: "added /srv/data to the writable paths" }));
+check("the settings refetch went out", sent.some(function (m) { return m.cmd === "settings"; }), sent);
+check("the gear window stays open for the refresh", get("paths-win").hidden === false);
+// the reply fills the gear list, window still open
+fire("message", JSON.stringify({ ok: true, kind: "settings", tier: "read_only", mode: "auto",
+    expose_container_sockets: false, writable_paths: ["/srv/data"] }));
+check("the granted path is in the gear list", get("paths-text").value === "/srv/data",
+      get("paths-text").value);
+check("and the window is still open", get("paths-win").hidden === false);
+// a declined grant refreshes nothing
+clearSent();
+fire("message", JSON.stringify({ event: "priv_resolved", id: 2, decision: "declined",
+                                 note: "declined by the operator" }));
+check("a decline sends no refresh", !sent.some(function (m) { return m.cmd === "settings"; }), sent);
+// the operator's own Save still closes the window (the old behaviour)
+fire("message", JSON.stringify({ ok: true, kind: "settings", tier: "read_only", mode: "auto",
+    expose_container_sockets: false, writable_paths: [] }));
+check("a settings reply outside a refresh still closes the window", get("paths-win").hidden === true);
+
 console.log("=== the banner clears the fixed settings panel (issue 74)");
 // CSS layout cannot be exercised by the DOM stubs; guard the rule that keeps the
 // right-aligned Approve/Decline buttons out from under .side-menu (z-index 20).

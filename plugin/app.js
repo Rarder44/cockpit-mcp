@@ -46,6 +46,8 @@ var polSig = "";            // the last rendered list signature: re-render only 
 var POL_MS = 3000;          // the operator asked for 3s; safe because re-rendering is gated
 var writablePaths = [];     // issue 60: the filesystem's writable-path exceptions, mirrored from
                             // the settings reply; the gear window edits them, Save persists them
+var settingsRefresh = false; // issue 75: the settings reply after a granted privilege updates the
+                            // UI without closing the gear window (the close is for the Save round trip)
 var pending = {};        // id -> call, the ones waiting for a human
 var privReqs = {};       // id -> privilege request, the ones waiting for a decision (issue 67):
                          // its own zone, its own banner - never mixed with the command approvals
@@ -416,7 +418,14 @@ function onLine(text) {
         // issue 67: privilege requests have their own events and their own banner; they never
         // touch the approvals map, so the two zones cannot leak into each other.
         else if (msg.event === "priv_pending") { privReqs[msg.id] = msg; renderPriv(); }
-        else if (msg.event === "priv_resolved") { delete privReqs[msg.id]; renderPriv(); }
+        else if (msg.event === "priv_resolved") {
+            delete privReqs[msg.id]; renderPriv();
+            // issue 75: an APPROVED grant changes system state the page shows (the gear's
+            // writable-paths list, the Docker switch, the container policy) - refetch settings
+            // so the operator sees what they just granted and can revoke it from the gear.
+            // Declined/timeout applied nothing: no refresh.
+            if (msg.decision === "approved") { settingsRefresh = true; send({ cmd: "settings" }); }
+        }
         // issue 39: the command has finished running. "resolved" only said WHEN it was decided;
         // this is when the row carries its final exit code and output. Drop the cached detail so
         // an expanded row refetches, then re-read the history.
@@ -452,7 +461,9 @@ function onLine(text) {
             // issue 60: the exceptions fill the gear window; a settings reply also means a Save
             // went through, so the window closes with the fresh value in it.
             if (msg.writable_paths) writablePaths = msg.writable_paths;
-            $("paths-win").hidden = true;
+            $("paths-text").value = writablePaths.join("\n");  // issue 75: the open gear window updates live
+            if (settingsRefresh) settingsRefresh = false;      // issue 75: a refresh keeps it open
+            else $("paths-win").hidden = true;
             syncPathsUi();
             var docker = $("set-docker").checked && $("set-tier").value !== "admin";
             if (docker) {
