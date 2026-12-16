@@ -175,10 +175,19 @@ function doInstall() {
     // in the log instead of silently doing nothing.
     // "sh <script>" and not the script itself: exec'ing it directly needs the shebang's bash,
     // and on a host without bash cockpit reports a bare "not-found" (issue 21).
+    // Issue 69: the installer reports every step on STDOUT and its stderr is empty for a plain
+    // failure, so the rejection message alone can say nothing at all. cockpit hands the output
+    // the process produced before failing over as the SECOND argument of the rejection handler -
+    // show the why AND the transcript, or the operator cannot see which step went red.
     cockpit.spawn(["sh", path], { superuser: "try", err: "message" })
         .then(function (out) { showInstallLog(out, true); retryConnect(); })
-        .catch(function (err) { showInstallLog("could not run " + path + ": "
-            + (err.message || err), false); });
+        .catch(function (err, data) {
+            var why = err.message || err.problem
+                || (err.exit_status != null ? "exit status " + err.exit_status
+                                            : String(err));
+            showInstallLog(data ? "the installer failed (" + why + "):\n" + data
+                                : "could not run " + path + ": " + why, false);
+        });
 }
 
 function showInstallLog(text, good) {

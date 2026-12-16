@@ -39,10 +39,31 @@ function el(id) {
 const nodes = {};
 function get(id) { return nodes[id] || (nodes[id] = el(id)); }
 
-const probes = [];        // every spawn: {argv, resolve(), reject()}
+const probes = [];        // every spawn: {argv, resolve(data), reject(exc, data)}
 const userCalls = [];     // every cockpit.user() promise, to be resolved by hand
 const sent = [];
 const listeners = {};
+
+// A fake promise, because cockpit's spawn promise passes TWO arguments to the rejection
+// handler - (exception, data), data being the output the process produced before failing -
+// and a native Promise rejects with exactly one. Issue 69 is precisely about that second
+// argument, so it has to be deliverable by the test.
+function fakePromise() {
+    var p = { okCbs: [], errCbs: [] };
+    p.then = function (onOk, onErr) {
+        if (onOk) p.okCbs.push(onOk);
+        if (onErr) p.errCbs.push(onErr);
+        return p;
+    };
+    p.catch = function (onErr) { p.errCbs.push(onErr); return p; };
+    p.resolve = function (data) {
+        p.okCbs.forEach(function (f) { f(data === undefined ? "" : data); });
+    };
+    p.reject = function (exc, data) {
+        p.errCbs.forEach(function (f) { f(exc, data); });
+    };
+    return p;
+}
 
 const sandbox = {
     console: console,
@@ -56,11 +77,8 @@ const sandbox = {
             };
         },
         spawn: function (argv) {
-            var d = {};
-            var p = new Promise(function (res, rej) { d.res = res; d.rej = rej; });
-            p.catch(function () { /* settled by hand below; a rejected probe is handled */ });
-            probes.push({ argv: argv, resolve: function () { d.res(); },
-                          reject: function () { d.rej(new Error("no such file")); } });
+            var p = fakePromise();
+            probes.push({ argv: argv, resolve: p.resolve, reject: p.reject });
             return p;
         },
         user: function () {
@@ -155,6 +173,23 @@ check("the spawn is sh <the found installer>",
       probes.length === 1 && probes[0].argv[0] === "sh"
       && probes[0].argv[1] === "/usr/local/share/cockpit/cockpit-mcp/install.sh",
       probes.map(function (p) { return p.argv; }));
+
+console.log("=== a failed install shows WHY and the whole transcript (issue 69)");
+// The way plugin/install.sh actually fails: exit 1, empty stderr (err.message ""), every step
+// reported on stdout. The old catch showed `err.message || err` and threw the transcript away.
+probes[0].reject({ message: "", problem: null, exit_status: 1, exit_signal: null },
+    "=== cockpit-mcp installer\n"
+    + "--- containment dependencies\n"
+    + "  [FAIL]  no package manager found (apk/dnf/apt-get); install bubblewrap manually\n"
+    + "SUMMARY: 3 ok, 1 failed, 0 skipped\n");
+var logBox = get("install-log");
+check("the empty stderr is not the whole story: the exit status is shown",
+      /exit status 1/.test(logBox.textContent), logBox.textContent);
+check("the stdout transcript is shown, [FAIL] line and SUMMARY included",
+      /no package manager found/.test(logBox.textContent)
+      && /SUMMARY: 3 ok, 1 failed/.test(logBox.textContent), logBox.textContent);
+check("the failure is logged as a failure", logBox.className.indexOf("install-log-bad") >= 0,
+      logBox.className);
 
 console.log("\nSUMMARY: " + passed + " passed, " + failed + " failed");
 process.exit(failed ? 1 : 0);
