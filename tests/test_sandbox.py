@@ -66,6 +66,28 @@ with tempfile.TemporaryDirectory() as td:
               "--dev-bind" in masks and "/dev/null" in masks and fake in masks, masks)
     finally:
         sandbox.DOCKER_SOCK = saved
+with tempfile.TemporaryDirectory() as td:
+    # issue 77: /run/docker.sock may be a SYMLINK to an existing target (compatibility leftovers
+    # on hosts without docker). bwrap refuses a symlink mount destination and aborts the whole
+    # sandbox before the command runs, so the mask must go over the resolved real path instead.
+    real = os.path.join(td, "real.sock")
+    open(real, "w").close()
+    link = os.path.join(td, "docker.sock")
+    os.symlink(real, link)
+    broken = os.path.join(td, "broken.sock")
+    os.symlink(os.path.join(td, "nowhere"), broken)
+    saved = sandbox.DOCKER_SOCK
+    try:
+        sandbox.DOCKER_SOCK = link
+        masks = sandbox._container_socket_masks()
+        check("a symlinked docker socket is masked at its real path (issue 77)",
+              real in masks and link not in masks, masks)
+        sandbox.DOCKER_SOCK = broken
+        masks = sandbox._container_socket_masks()
+        check("a broken symlink is skipped, never passed to bwrap (issue 77)",
+              broken not in masks and "nowhere" not in masks, masks)
+    finally:
+        sandbox.DOCKER_SOCK = saved
 if HAVE_BWRAP:
     # the argv that comes out of "enabled" must bind the read-only PROXY over the socket path,
     # never the real socket (issue 44). The builder only checks the proxy file's existence, so a
@@ -385,6 +407,11 @@ else:
     fake_pd = tempfile.mkdtemp(prefix="cockpit-mcp-podman-")
     for n in ("nv-proxy.sock", "podman.sock"):
         open(os.path.join(fake_pd, n), "w").close()
+    # issue 77: a symlinked entry must never reach bwrap as the mount destination
+    compat = os.path.join(fake_pd, "compat.sock")
+    tgt = os.path.join(fake_pd, "tgt")
+    open(tgt, "w").close()
+    os.symlink(tgt, compat)
     saved = sandbox.PODMAN_DIR
     sandbox.PODMAN_DIR = fake_pd
     try:
@@ -392,6 +419,8 @@ else:
         pd = os.path.join(fake_pd, "podman.sock")
         on = sandbox.build(["echo"], "read_only", dict(CFG, expose_container_sockets=True))
         check("nv-proxy.sock is masked when on", nv in on, on)
+        check("a symlinked entry is masked at its real path, never at the symlink (issue 77)",
+              compat not in on and tgt in on, on)
         # no podman-ro proxy file exists under CFG's socket dir -> fail-closed to /dev/null
         i = on.index(pd) if pd in on else -1
         check("podman.sock fail-closes to the mask (no proxy running)",

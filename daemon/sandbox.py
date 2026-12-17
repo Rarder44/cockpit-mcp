@@ -73,6 +73,23 @@ PODMAN_USER_GLOB = "/run/user/*/podman"
 CONTAINERD_DIR = "/run/containerd"
 
 
+def _mask_dest(path):
+    """The mount destination for a mask, symlink-safe. Returns None when there is nothing to mask.
+
+    Issue 77: bwrap lstat()s the mount destination and REFUSES a symlink there ("Can't mount on
+    symlink destination"), aborting the whole sandbox before the command runs. Measured on a host
+    whose /run/docker.sock was a compatibility symlink (no docker installed): every sandboxed
+    command died on that one argv entry. So when the destination is a symlink, mount over its REAL
+    path instead - the sandbox ro-binds / in full, so the target is visible inside too, and
+    connect() through the original symlink still lands on the mask. None for a broken symlink:
+    there is nothing to hide, connect() through it fails with ENOENT anyway.
+    """
+    if not os.path.islink(path):
+        return path
+    real = os.path.realpath(path)
+    return real if os.path.exists(real) else None
+
+
 def _container_socket_masks():
     """bwrap argv that hides the Docker/Podman sockets, for the paths that exist. Returns [].
 
@@ -80,13 +97,20 @@ def _container_socket_masks():
     """
     out = []
     if os.path.exists(DOCKER_SOCK):
-        # a file, not a directory: tmpfs cannot cover it, so bind the null device over it
-        out += ["--dev-bind", "/dev/null", DOCKER_SOCK]
+        # a file, not a directory: tmpfs cannot cover it, so bind the null device over it.
+        # The destination may be a symlink (issue 77): mask the real path it resolves to.
+        dest = _mask_dest(DOCKER_SOCK)
+        if dest:
+            out += ["--dev-bind", "/dev/null", dest]
     if os.path.isdir(PODMAN_DIR):
-        out += ["--tmpfs", PODMAN_DIR]
+        dest = _mask_dest(PODMAN_DIR)
+        if dest:
+            out += ["--tmpfs", dest]
     for d in glob.glob(PODMAN_USER_GLOB):
         if os.path.isdir(d):
-            out += ["--tmpfs", d]
+            dest = _mask_dest(d)
+            if dest:
+                out += ["--tmpfs", dest]
     return out
 
 
@@ -113,15 +137,21 @@ def _podman_masks(cfg, conn=None):
             continue
         for name in sorted(os.listdir(d)):
             p = os.path.join(d, name)
+            # issue 77: an entry may be a symlink (to a file or a dir); bwrap refuses a symlink
+            # destination, so every mask goes over the resolved real path. A broken symlink is
+            # skipped: nothing to hide, connect() through it fails with ENOENT anyway.
+            dest = _mask_dest(p)
+            if dest is None:
+                continue
             if name == svc_name:
                 if os.path.exists(ro):
-                    out += ["--dev-bind", ro, p]
+                    out += ["--dev-bind", ro, dest]
                 else:
-                    out += ["--dev-bind", "/dev/null", p]
+                    out += ["--dev-bind", "/dev/null", dest]
             elif os.path.isdir(p):
-                out += ["--tmpfs", p]
+                out += ["--tmpfs", dest]
             else:
-                out += ["--dev-bind", "/dev/null", p]
+                out += ["--dev-bind", "/dev/null", dest]
     return out
 
 
@@ -216,12 +246,15 @@ def build(argv, tier, cfg, uid=None, conn=None):
     else:
         if os.path.exists(DOCKER_SOCK):
             # issue 52: sock_for returns the shared proxy path, or a per-connection one when the
-            # caller's token carries a container filter (None when it cannot start -> mask)
-            ro = docker_ro_proxy.sock_for(cfg, "docker", conn)
-            if ro and os.path.exists(ro):
-                base += ["--dev-bind", ro, DOCKER_SOCK]
-            else:
-                base += ["--dev-bind", "/dev/null", DOCKER_SOCK]
+            # caller's token carries a container filter (None when it cannot start -> mask).
+            # issue 77: the destination may be a symlink; the bind goes over the real path.
+            dest = _mask_dest(DOCKER_SOCK)
+            if dest:
+                ro = docker_ro_proxy.sock_for(cfg, "docker", conn)
+                if ro and os.path.exists(ro):
+                    base += ["--dev-bind", ro, dest]
+                else:
+                    base += ["--dev-bind", "/dev/null", dest]
         base += _podman_masks(cfg, conn)
 
     if tier == "read_only":
