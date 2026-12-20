@@ -223,6 +223,16 @@ check("create-on: the fake saw the inspect", received == [("GET", "/v1.51/images
 received.clear()
 r = talk(proxyp_i_on, REQ("GET", "/v1.51/images/json"))
 check("create-on: the image LIST still passes", b"200" in r, r[:120])
+# issue 78: the CLI sends image names UNENCODED - the slashes are part of the path. The old
+# slash-free name rule 403'd every multi-segment name; compose died at its very first call.
+received.clear()
+r = talk(proxyp_i_on, REQ("GET", "/v1.57/images/ghcr.io/caozhiyuan/copilot-api:latest/json?manifests=1"))
+check("issue 78: unencoded multi-segment name passes (create on)", b"200" in r, r[:120])
+check("issue 78: the fake saw the exact CLI path, query string included",
+      received == [("GET", "/v1.57/images/ghcr.io/caozhiyuan/copilot-api:latest/json?manifests=1")], received)
+received.clear()
+r = talk(proxyp_i_on, REQ("GET", "/v1.57/images/ghcr.io%2Fcaozhiyuan%2Fcopilot-api%3Alatest/json"))
+check("issue 78: the encoded form still passes", b"200" in r, r[:120])
 proxy_i_on.close()
 
 filt_i_off = docker_ro_proxy.ContainerFilter("docker", fake_i, [], [], False,
@@ -234,10 +244,27 @@ r = talk(proxyp_i_off, REQ("GET", "/v1.51/images/alpine/json"))
 check("create-off: image inspect is refused 403", b"403" in r, r[:120])
 check("create-off: the fake received nothing for the inspect", received == [], received)
 received.clear()
+r = talk(proxyp_i_off, REQ("GET", "/v1.57/images/ghcr.io/caozhiyuan/copilot-api:latest/json"))
+check("issue 78: the unencoded name is refused 403 with create off too", b"403" in r, r[:120])
+check("issue 78: create-off fake saw nothing for the unencoded inspect", received == [], received)
+received.clear()
 r = talk(proxyp_i_off, REQ("GET", "/v1.51/images/json"))
 check("create-off: the image LIST stays unconditional (passes)",
       b"200" in r and received == [("GET", "/v1.51/images/json")], (r[:80], received))
 proxy_i_off.close()
+
+# issue 78: podman's inspect carries the libpod/ prefix (the sibling regexes already treat it as
+# optional); the same slash rule now covers it.
+filt_i_p = docker_ro_proxy.ContainerFilter("podman", fake_i, [], [], True,
+                                           docker_ro_proxy.PODMAN_ALLOWED_PATH)
+proxyp_i_p = os.path.join(tmp, "docker-ro-i-podman.sock")
+proxy_i_p = docker_ro_proxy.Proxy(proxyp_i_p, target=fake_i, filt=filt_i_p)
+received.clear()
+r = talk(proxyp_i_p, REQ("GET", "/v5.0.0/libpod/images/library/nginx:latest/json"))
+check("issue 78: podman libpod image inspect passes (create on)",
+      b"200" in r and received == [("GET", "/v5.0.0/libpod/images/library/nginx:latest/json")],
+      (r[:80], received))
+proxy_i_p.close()
 
 # ===== network inspect scrubbing (issue 57): a network answer must not leak hidden containers =====
 print("=== network inspect (GET /networks/<id>) is scrubbed of hidden containers")

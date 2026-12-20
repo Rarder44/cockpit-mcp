@@ -72,7 +72,12 @@ _EXEC_CREATE = re.compile(r"^/(?:v\d+(?:\.\d+)*/)?(?:libpod/)?containers/([^/]+?
 _EXEC_START = re.compile(r"^/(?:v\d+(?:\.\d+)*/)?exec/([^/]+?)(?:/|$)")
 # image inspect (GET /images/<name>/json): compose/pull ask this first to check an image exists.
 # Distinct from the plain image list (images/json), which has no middle segment and stays allowed.
-_IMG_INSPECT = re.compile(r"^/(?:v\d+(?:\.\d+)*/)?images/([^/]+?)/json$")
+# The name group must allow slashes: the CLI sends image names UNENCODED (ghcr.io/foo/bar:tag is
+# one path segment to the daemon's router, several to a literal matcher), and a slash-free rule
+# 403'd every multi-segment name - compose died at its first call (issue 78). The $ anchor keeps
+# images/json (the list) from matching: no /json tail is left after the name. libpod/ as in the
+# sibling regexes: podman's inspect is /v4.0/libpod/images/<name>/json.
+_IMG_INSPECT = re.compile(r"^/(?:v\d+(?:\.\d+)*/)?(?:libpod/)?images/(.+)/json$")
 # network inspect (GET /networks/<id>): compose inspects its project network before creating it.
 # The answer lists every connected container by id/name, so it is relayed through scrub_network()
 # (issue 57) - hidden containers are stripped, the rest passes. The network LIST (networks) is a
