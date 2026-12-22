@@ -1,7 +1,7 @@
 # 43 — user tier home not writable: ProtectHome=read-only shadows it
 
 ## Symptom (live, 2026-12-12)
-User tier (uid 1000 neo): everything correct except "own home writable" — `touch /home/neo/.t`
+User tier (uid 1000): everything correct except "own home writable" — `touch /home/<user>/.t`
 fails with EROFS. The operator confirmed /home is writable on the host at the same time.
 
 ## Diagnosis (measured, not theorised)
@@ -25,9 +25,9 @@ picks it up (or: `sudo sed -i '/ProtectHome/d' /etc/systemd/system/cockpit-mcp.s
 sudo systemctl daemon-reload && sudo systemctl restart cockpit-mcp`).
 
 ## Verify after deploy
-User tier: `touch /home/neo/.t && rm /home/neo/.t` must succeed; `mountinfo` must show a single
+User tier: `touch /home/<user>/.t && rm /home/<user>/.t` must succeed; `mountinfo` must show a single
 rw /home entry; shadow still blocked; /tmp still writable.
 ## Resolved (2026-12-12)
-After the update: user tier (uid 1000) — `touch /home/neo/.mcp-test` OK, mountinfo shows a single
+After the update: user tier (uid 1000) — `touch /home/<user>/.mcp-test` OK, mountinfo shows a single
 `259:2 /home -> /home rw` entry (master:1, straight from the host group, no ProtectHome shadow),
 shadow still blocked, /tmp writable, /etc EROFS, own child killable. Moved to completed.

@@ -10,7 +10,8 @@ containers and mounting their filesystems: strictly worse than the Docker API.
 
 The issue-27 mask list covers /run/docker.sock and the podman paths only. containerd was missed.
 
-Second finding: `neo` (uid 1000, the user tier's uid) is a member of the `docker` group (989) on
+Second finding: the host's standard user (uid 1000, the user tier's uid) is a member of the
+`docker` group (989) on
 this host. The user tier is safe ONLY because the recipe passes `setpriv --clear-groups` — without
 it, sandbox uid 1000 would own docker.sock access outright.
 

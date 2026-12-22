@@ -1,9 +1,9 @@
 # 47 — dedicated sandbox user for the user tier
 
 ## Why (operator proposal, 2026-12-12)
-The user tier runs as the HOST's standard user (user_uid=1000 = neo). Two problems measured
+The user tier runs as the HOST's standard user (user_uid=1000). Two problems measured
 during the issue-46 work:
-1. neo is a member of the `docker` group. The sandbox is safe only because of `setpriv
+1. the standard user is a member of the `docker` group. The sandbox is safe only because of `setpriv
    --clear-groups`; if that flag ever went away, the user tier would own docker.sock access.
 2. `user_home = /home` binds ALL of /home writable and the sandbox runs as uid 1000: the model
    can write the operator's personal files. (Not reported by the operator; found while thinking
@@ -38,7 +38,7 @@ confined to a directory the model owns.
       shipped defaults); test_daemon_install.sh dry-run still green (9 passed)
 6. [x] docs: README, 02-STRUCTURE
 7. [ ] commit+push, operator updates, live verify as the user tier: uid = cockpit-mcp's uid,
-      /home/cockpit-mcp writable, /home/neo NOT writable
+      /home/cockpit-mcp writable, /home/<user> NOT writable
 ## Follow-up 1 (v35): containerd mask broke the user tier start
 The issue-46 mask sat in the shared argv section; under the tier's unprivileged account bwrap
 failed with "Can't mkdir parents for /run/containerd/containerd.sock: Permission denied".
@@ -54,10 +54,10 @@ group first (groupadd -r / addgroup -S) and repairs an existing account whose pr
 wrong (usermod -g).
 
 ## Live verification
-v35: own home writable; /home/neo NOT writable; docker.sock connect blocked; /run/cockpit-mcp
+v35: own home writable; /home/<user> NOT writable; docker.sock connect blocked; /run/cockpit-mcp
 punched empty. v36: account repaired (passwd gid 986). v37 FINAL: inside the sandbox
 `uid=997(cockpit-mcp) gid=986(cockpit-mcp) gruppi=986(cockpit-mcp)` - the real primary group,
-crontab gone; own home writable, /home/neo blocked, cron spool blocked (call 73). CLOSED.
+crontab gone; own home writable, /home/<user> blocked, cron spool blocked (call 73). CLOSED.
 
 ## Follow-up 3 (v37): the recipe used the uid NUMBER as the group
 After v36 the account was repaired (primary gid 986 = cockpit-mcp group) but the sandbox still

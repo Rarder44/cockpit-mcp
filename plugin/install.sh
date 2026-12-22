@@ -157,7 +157,7 @@ fi
 
 echo "--- sandbox user (issue 47)"
 # The user tier runs as a dedicated system account: it is in no supplementary groups (the host's
-# standard user might be - measured: neo is in the docker group) and its own home is the only
+# standard user might be - measured: it is in the docker group) and its own home is the only
 # writable place, so the model cannot touch the operator's personal files.
 SANDBOX_USER=cockpit-mcp
 SANDBOX_HOME=/home/cockpit-mcp

@@ -381,7 +381,8 @@ else:
     else:
         skip("containerd punching", "no /run/containerd on this host")
     # the user tier relies on setpriv --clear-groups for docker.sock: its uid may be a member of
-    # the docker group on the host (measured: neo is). Without the flag it would own the socket.
+    # the docker group on the host (measured: the host user is). Without it the uid would own
+    # the socket.
     if os.path.exists(sandbox.DOCKER_SOCK) and shutil.which("setpriv"):
         smoke = executor.run(["/bin/sh", "-c", "echo ok"], tier="user", cfg=CFG)
         if smoke.exit_code != 0 or smoke.output.strip() != "ok":

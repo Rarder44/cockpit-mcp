@@ -88,7 +88,7 @@ Until then the live host still has the hole (kill -0 1 from the sandbox succeeds
 tools/remote-run-tests.sh now falls back to tools/ssh-run.py (pty password feeder) when sshpass
 is not installed, syncing files as base64 chunks.
 
-## Probe results (2026-12-12, target 192.168.1.240, bwrap 0.12.0)
+## Probe results (2026-12-12, target <host-ip>, bwrap 0.12.0)
 
 | variant | signal host pid | signal nobody victim | own child | read /etc/shadow | write /etc |
 |---|---|---|---|---|---|

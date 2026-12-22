@@ -2,6 +2,7 @@
 .pi/
 .telegram/
 .secrets/
+*.token
 issues/_current.MD
 
 # --- local overrides that may carry real credentials ---
